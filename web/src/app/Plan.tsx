@@ -63,6 +63,12 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
   const [text, setText] = useState('');
   const [textDirty, setTextDirty] = useState(false);
   const toText = () => { if (routine) { setText(routineToText(routine)); setTextDirty(false); setMode('texto'); } };
+  /** Cambia la rutina entera (usar otra sesión como base, pegar texto): si se está editando como texto, el texto también. */
+  const replaceRoutine = (r: Routine) => {
+    setRoutine(r);
+    setText(routineToText(r));
+    setTextDirty(false);
+  };
   /** Lee el texto y devuelve la rutina (o null si no se pudo). */
   const readText = async (): Promise<Routine | null> => {
     if (!routine) return null;
@@ -106,9 +112,9 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
     if (routine && routineCount(routine) > 0 && !window.confirm('Se reemplaza lo que armaste hasta ahora. ¿Seguir?')) return;
     if (k === 'prev') {
       if (!refSession) { toast('Todavía no hay una sesión anterior: arrancá en blanco.'); return; }
-      setRoutine(cloneRoutine(refSession.routine));
+      replaceRoutine(cloneRoutine(refSession.routine));
     } else if (k === 'blank') {
-      setRoutine({ blocks: [newBlock('list'), newBlock('circuit'), newBlock('superset')] });
+      replaceRoutine({ blocks: [newBlock('list'), newBlock('circuit'), newBlock('superset')] });
     } else {
       setPasting(true);
       return;
@@ -168,7 +174,7 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
           <div className="actions">
             <button className="btn sm" onClick={() => {
               if (routine && routineCount(routine) > 0 && !window.confirm('Se reemplaza lo que armaste hasta ahora. ¿Seguir?')) return;
-              setRoutine(cloneRoutine(refSession.routine));
+              replaceRoutine(cloneRoutine(refSession.routine));
               setStart('prev');
             }}>{Icon.copyPrev} Usar como base</button>
           </div>
@@ -302,7 +308,7 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
 
       {pasting && (
         <PasteSheet ids={ids} date={date} onClose={() => setPasting(false)}
-          onRoutine={(r) => { setRoutine(r); setStart('paste'); setPasting(false); }}
+          onRoutine={(r) => { replaceRoutine(r); setStart('paste'); setPasting(false); }}
           onImported={(n) => { setPasting(false); onSaved(ids, `${n} sesiones importadas`); }} />
       )}
     </>
