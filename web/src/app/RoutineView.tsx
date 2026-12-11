@@ -1,11 +1,13 @@
 import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CAP_LABEL, capacityMix, checkableItems, Completion, firstName, fold, groupLabels, itemText, KIND_LABEL, longDate,
+  CAP_LABEL, CapacityId, capacityMix, checkableItems, Completion, firstName, fold, groupLabels, itemText, KIND_LABEL, longDate,
   Routine, RoutineBlock, RoutineItem, routineSummary, Session, shortDate, studentApi, timeAgo, cap, emptyResponse,
 } from './data';
 import { Celebration } from './Celebration';
 import { RecordSheet } from './Record';
-import { Icon } from './ui';
+import { CapTag, Icon } from './ui';
+import { ask, tell } from './dialog';
+import { CapSheet } from './Method';
 import { VideoBtn } from './social';
 
 /** viewer = nombre de pila del alumno que mira (undefined = vista del coach). */
@@ -137,6 +139,79 @@ export function RoutineBlocks({ routine, viewer, completions, names, defaultOpen
 
 // ── rutina interactiva del alumno ───────────────────────────────────────────
 
+const ROUNDS_KEY = 'autonom-vueltas';
+
+/** Vueltas hechas de cada bloque: una ayuda para no perder la cuenta; se guarda sólo en el teléfono. */
+function useRounds(sessionId: string): [Record<string, number>, (blockId: string, n: number) => void] {
+  const [rounds, setRounds] = useState<Record<string, number>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(ROUNDS_KEY) ?? '{}') as { id?: string; rounds?: Record<string, number> };
+      return saved.id === sessionId ? saved.rounds ?? {} : {};
+    } catch { return {}; }
+  });
+  const set = (blockId: string, n: number) => setRounds((p) => {
+    const next = { ...p, [blockId]: n };
+    try { localStorage.setItem(ROUNDS_KEY, JSON.stringify({ id: sessionId, rounds: next })); } catch { /* sin almacenamiento */ }
+    return next;
+  });
+  return [rounds, set];
+}
+
+function Rounds({ total, done, onChange, disabled }: { total: number; done: number; onChange: (n: number) => void; disabled: boolean }) {
+  return (
+    <div className="rounds" role="group" aria-label={`Vueltas: ${done} de ${total}`}>
+      <span>{done >= total ? 'Vueltas completas' : `Vuelta ${done + 1} de ${total}`}</span>
+      <div>
+        {Array.from({ length: total }, (_, i) => (
+          <button key={i} aria-pressed={i < done} aria-label={`Vuelta ${i + 1}${i < done ? ', hecha' : ''}`} disabled={disabled}
+            onClick={() => { if ('vibrate' in navigator) navigator.vibrate?.(8); onChange(i + 1 === done ? i : i + 1); }}>{i + 1}</button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Anillo de avance del bloque: el número del bloque, o el tilde cuando está completo. */
+function Ring({ n, done, total }: { n: number; done: number; total: number }) {
+  const C = 2 * Math.PI * 16;
+  const k = total ? done / total : 0;
+  return (
+    <span className={`pring${total > 0 && done === total ? ' full' : ''}`}>
+      <svg viewBox="0 0 38 38" aria-hidden="true">
+        <circle className="tr" cx="19" cy="19" r="16" />
+        <circle className="fl" cx="19" cy="19" r="16" style={{ strokeDasharray: C, strokeDashoffset: C * (1 - k) }} />
+      </svg>
+      <b>{total > 0 && done === total ? Icon.check : n}</b>
+    </span>
+  );
+}
+
+/** Qué capacidades trabaja la sesión, en proporción. Cada una se puede tocar para ver qué es. */
+function SessionIntro({ routine, total, onCap }: { routine: Routine; total: number; onCap: (c: CapacityId) => void }) {
+  const mix = capacityMix(routine);
+  if (!mix.length) return null;
+  const blocks = routine.blocks.filter((b) => b.kind !== 'notes').length;
+  return (
+    <section className="intro">
+      <div className="intro-h">
+        <span className="kicker">Hoy trabajás</span>
+        <span className="mini">{blocks === 1 ? '1 bloque' : `${blocks} bloques`} · {total} ejercicios</span>
+      </div>
+      <div className="mixbar" aria-hidden="true">
+        {mix.map((c) => <i key={c.id} style={{ flexGrow: c.count, ['--c' as string]: `var(--cap-${c.id})` }} />)}
+      </div>
+      <div className="mix-l">
+        {mix.map((c) => (
+          <button key={c.id} className="cap-chip" style={{ ['--c' as string]: `var(--cap-${c.id})` }} onClick={() => onCap(c.id)}
+            aria-label={`${CAP_LABEL[c.id]}: ${c.count} ejercicios. Ver qué es`}>
+            <i aria-hidden="true" />{CAP_LABEL[c.id]}<small>{c.count}</small>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function RoutinePlayer({ session, studentId, studentName, onProgress, onDone, toast }: {
   session: Session; studentId: string; studentName: string;
   onProgress: (done: number, total: number) => void;
@@ -154,11 +229,40 @@ export function RoutinePlayer({ session, studentId, studentName, onProgress, onD
   const [celebrate, setCelebrate] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [capOpen, setCapOpen] = useState<CapacityId | null>(null);
+  const [rounds, setRound] = useRounds(session.id);
   const items = useMemo(() => checkableItems(routine, viewer), [routine, viewer]);
+  const itemIds = useMemo(() => new Set(items.map((i) => i.id)), [items]);
   const labels = useMemo(() => groupLabels(routine), [routine]);
   const total = items.length;
   const done = items.filter((i) => checks.has(i.id)).length;
   const dirty = useRef(false);
+
+  // Bloques: cuántos ejercicios tildables tiene cada uno y cuántos van.
+  const blocks = useMemo(() => routine.blocks.map((b) => {
+    const ids = b.groups.flatMap((g) => g.items).map((it) => it.id).filter((id) => itemIds.has(id));
+    const n = ids.filter((id) => checks.has(id)).length;
+    return { b, ids, n, complete: ids.length > 0 && n === ids.length };
+  }), [routine, itemIds, checks]);
+
+  // La fila "abierta" muestra sus acciones: la que tocó el alumno o, si no eligió, la próxima sin hacer.
+  const [picked, setPicked] = useState<string | null>(null);
+  const nextId = items.find((i) => !checks.has(i.id))?.id ?? null;
+  const openId = completedAt ? picked : picked ?? nextId;
+
+  // Un bloque completo se cierra solo un instante después; tocando su encabezado se vuelve a abrir.
+  const [shut, setShut] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(routine.blocks.filter((b) => {
+      const ids = b.groups.flatMap((g) => g.items).map((it) => it.id).filter((id) => itemIds.has(id));
+      return ids.length > 0 && ids.every((id) => (own?.checks ?? []).includes(id));
+    }).map((b) => [b.id, true])));
+  const completeKey = blocks.filter((x) => x.complete).map((x) => x.b.id).join(',');
+  useEffect(() => {
+    const fresh = completeKey.split(',').filter((id) => id && shut[id] === undefined);
+    if (!fresh.length) return;
+    const t = window.setTimeout(() => setShut((p) => ({ ...Object.fromEntries(fresh.map((id) => [id, true])), ...p })), 700);
+    return () => window.clearTimeout(t);
+  }, [completeKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => onProgress(done, total), [done, total, onProgress]);
 
@@ -177,6 +281,7 @@ export function RoutinePlayer({ session, studentId, studentName, onProgress, onD
   const toggle = (id: string) => {
     if (completedAt) return;
     dirty.current = true;
+    setPicked(null);
     setChecks((p) => {
       const n = new Set(p);
       if (n.has(id)) n.delete(id); else n.add(id);
@@ -187,14 +292,19 @@ export function RoutinePlayer({ session, studentId, studentName, onProgress, onD
   const setNote = (id: string, v: string) => { dirty.current = true; setNotes((p) => ({ ...p, [id]: v })); };
 
   const finish = async () => {
-    if (done < total && !window.confirm(`Te faltan ${total - done} ${total - done === 1 ? 'ejercicio' : 'ejercicios'}. ¿Terminar igual?`)) return;
+    const left = total - done;
+    if (left > 0 && !(await ask({
+      title: left === 1 ? 'Te falta 1 ejercicio' : `Te faltan ${left} ejercicios`,
+      body: 'Podés terminar igual: queda guardado lo que tildaste.',
+      confirm: 'Terminar igual', cancel: 'Sigo entrenando',
+    }))) return;
     setBusy(true);
     try {
       const r = await studentApi.complete(session.id, { checks: [...checks], notes });
       setCompletedAt(r.completion.completed_at);
       setCelebrate(true);
     } catch (e) {
-      window.alert(`No se pudo guardar: ${(e as Error).message}`);
+      await tell('No se pudo guardar', (e as Error).message);
     } finally { setBusy(false); }
   };
 
@@ -206,22 +316,26 @@ export function RoutinePlayer({ session, studentId, studentName, onProgress, onD
       );
     }
     const on = checks.has(it.id);
+    const open = openId === it.id;
     const note = notes[it.id] ?? '';
     return (
-      <div className={`chk${on ? ' on' : ''}`} key={it.id}>
-        <div className="nm">
+      <div className={`rw${on ? ' on' : ''}${open ? ' open' : ''}`} key={it.id}>
+        <button className="rw-main" aria-expanded={open} onClick={() => setPicked(open && picked === it.id ? null : it.id)}>
           {it.who && <span className="for">Para vos</span>}
           <b>{it.name}</b>
           {it.dose && <span className="rx">{it.dose}</span>}
-          <VideoBtn url={it.video} name={it.name} />
-        </div>
-        <button className="nb" aria-label={`Anotar series de ${it.name}`} title="Anotar series" onClick={() => setRecItem(it.id)}>{Icon.progress}</button>
-        <button className={`nb${note ? ' has' : ''}`} aria-label={note ? 'Editar nota' : 'Agregar nota'}
-          onClick={() => setNoteOpen(noteOpen === it.id ? null : it.id)}>{Icon.note}</button>
+        </button>
         <button className="ck" aria-pressed={on} aria-label={on ? `Desmarcar ${it.name}` : `Marcar ${it.name} como hecho`}
           disabled={Boolean(completedAt)} onClick={() => toggle(it.id)}>
           {on && Icon.check}
         </button>
+        {open && (
+          <div className="rw-x">
+            <button className="chipbtn" aria-label={`Anotar series de ${it.name}`} onClick={() => setRecItem(it.id)}>{Icon.progress} Anotar series</button>
+            <button className={`chipbtn${note ? ' has' : ''}`} onClick={() => setNoteOpen(noteOpen === it.id ? null : it.id)}>{Icon.note} {note ? 'Editar nota' : 'Dejar una nota'}</button>
+            <VideoBtn url={it.video} name={it.name} />
+          </div>
+        )}
         {noteOpen === it.id ? (
           <textarea className="note-in" autoFocus rows={2} value={note} placeholder="¿Cambiaste algo? Ej.: hice 10 en vez de 12, me molestó la rodilla…"
             onChange={(e) => setNote(it.id, e.target.value)} onBlur={() => setNoteOpen(null)} />
@@ -235,40 +349,52 @@ export function RoutinePlayer({ session, studentId, studentName, onProgress, onD
       {completedAt && (
         <div className="done-banner">{Icon.check} Sesión terminada {timeAgo(completedAt)}. ¡Bien ahí!</div>
       )}
-      {routine.blocks.map((b, bi) => (
-        <section className="card" key={b.id} style={{ paddingTop: 12 }}>
-          <div className="card-h">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-              <span className="num" style={{ width: 32, height: 32, fontSize: 17, flex: 'none', display: 'grid', placeItems: 'center', borderRadius: '50%', background: 'var(--chip)', fontFamily: 'var(--f-display)', fontWeight: 700, color: 'var(--muted)' }}>{bi + 1}</span>
-              <div style={{ minWidth: 0 }}>
-                <h3 style={{ textTransform: 'uppercase', fontSize: 20 }}>{b.title || KIND_LABEL[b.kind]}</h3>
-                <div className="hint" style={{ marginTop: 0, fontSize: 12 }}>{blockCaps(b) || KIND_LABEL[b.kind]}</div>
+      <SessionIntro routine={routine} total={total} onCap={setCapOpen} />
+      {blocks.map(({ b, ids, n, complete }, bi) => {
+        const isNotes = b.kind === 'notes';
+        const isShut = !isNotes && (shut[b.id] ?? false);
+        const caps = capacityMix({ blocks: [b] });
+        const nRounds = Math.min(12, Number(b.rounds) || 0);
+        return (
+          <section className={`rb${complete ? ' complete' : ''}${isShut ? ' shut' : ''}${isNotes ? ' plain' : ''}`} key={b.id}>
+            <button className="rb-h" aria-expanded={!isShut} disabled={isNotes} onClick={() => setShut((p) => ({ ...p, [b.id]: !isShut }))}>
+              {isNotes ? <span className="pring"><b>{bi + 1}</b></span> : <Ring n={bi + 1} done={n} total={ids.length} />}
+              <span className="rb-t">
+                <b>{b.title || KIND_LABEL[b.kind]}</b>
+                <span className="rb-caps">
+                  {caps.length ? caps.map((c) => <CapTag key={c.id} id={c.id} label={CAP_LABEL[c.id]} />) : <span className="cap muted">{KIND_LABEL[b.kind]}</span>}
+                </span>
+              </span>
+              {!isNotes && <span className="rb-n">{n}<small>/{ids.length}</small>{Icon.chev}</span>}
+            </button>
+            <div className="rb-wrap" {...(isShut ? { inert: '' } : {})}>
+              <div className="rb-body">
+                <div className="rb-in">
+                  {nRounds > 1 && <Rounds total={nRounds} done={Math.min(nRounds, rounds[b.id] ?? 0)} disabled={Boolean(completedAt)} onChange={(v) => setRound(b.id, v)} />}
+                  {isNotes
+                    ? <div className="chips-row">{b.groups.flatMap((g) => g.items).map((it) => <span className="mini" key={it.id}>{itemText(it)}</span>)}</div>
+                    : b.groups.map((g) => (
+                      <div className={`station${b.kind === 'list' ? ' flat' : ''}`} key={g.id}>
+                        {b.kind !== 'list' && <i className="sn">{labels.get(g.id)}</i>}
+                        <div className="sitems" style={{ gap: 0 }}>
+                          {g.items.map((it, k) => row(it, !it.who && isMine(g.items[k + 1]?.who, viewer)))}
+                        </div>
+                      </div>
+                    ))}
+                </div>
               </div>
             </div>
-            {b.rounds && <span className="tag" style={{ fontSize: 12, padding: '2px 8px' }}>{b.rounds} vueltas</span>}
-          </div>
-          <div style={{ marginTop: 10, display: 'grid', gap: 10 }}>
-            {b.kind === 'notes'
-              ? <div className="chips-row">{b.groups.flatMap((g) => g.items).map((it) => <span className="mini" key={it.id}>{itemText(it)}</span>)}</div>
-              : b.groups.map((g) => (
-                <div className="station" key={g.id}>
-                  {b.kind === 'list' ? <span /> : <i className="sn">{labels.get(g.id)}</i>}
-                  <div className="sitems" style={{ gap: 0 }}>
-                    {g.items.map((it, k) => row(it, !it.who && isMine(g.items[k + 1]?.who, viewer)))}
-                  </div>
-                </div>
-              ))}
-          </div>
-        </section>
-      ))}
+          </section>
+        );
+      })}
       {routine.note && <div className="card"><p className="note-txt" style={{ margin: 0 }}>{routine.note}</p></div>}
       {!completedAt && (
         <div className="finish">
           <button className="btn primary wide" disabled={busy || done === 0} onClick={finish}>
             {busy ? 'Guardando…' : done === total ? <>{Icon.check} Terminar sesión</> : `Terminar sesión · ${done} de ${total}`}
           </button>
-          <p className="hint" style={{ textAlign: 'center', fontSize: 12 }}>
-            {saveState === 'saving' ? 'Guardando…' : saveState === 'saved' ? 'Guardado ✓' : saveState === 'error' ? 'Sin conexión: se guarda al terminar' : 'Tocá el cuadrado de cada ejercicio al hacerlo.'}
+          <p>
+            {saveState === 'saving' ? 'Guardando…' : saveState === 'saved' ? 'Guardado' : saveState === 'error' ? 'Sin conexión: se guarda al terminar' : 'Tocá un ejercicio para anotar series o dejar una nota.'}
           </p>
         </div>
       )}
@@ -289,6 +415,7 @@ export function RoutinePlayer({ session, studentId, studentName, onProgress, onD
         <RecordSheet session={session} studentId={studentId} studentName={studentName} mode="client" only={recItem}
           toast={toast ?? (() => undefined)} onClose={() => setRecItem(null)} />
       )}
+      {capOpen && <CapSheet id={capOpen} count={capacityMix(routine).find((c) => c.id === capOpen)?.count} onClose={() => setCapOpen(null)} />}
     </>
   );
 }
@@ -357,7 +484,7 @@ export function HistoryList({ sessions, viewer, studentId, names, onEdit, onDele
               <span className="sm">
                 {s.title ? `${cap(longDate(s.date))} · ` : ''}{routineSummary(s.routine)}
                 {who ? ` · ${who}` : ''}
-                {names && s.completions.some((c) => Object.values(c.notes).some((v) => v.trim())) ? ' · 💬 notas' : ''}
+                {names && s.completions.some((c) => Object.values(c.notes).some((v) => v.trim())) ? ' · con notas' : ''}
                 {names && s.date_note ? <><br /><span className="flag">⚠ {s.date_note}</span></> : null}
                 {names && s.auto_from && s.auto_from !== s.id ? (
                   <><br /><span className="flag">⚠ Se guardó sola al marcar presente{(() => {

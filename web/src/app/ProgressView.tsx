@@ -6,6 +6,7 @@ import {
 } from './data';
 import { CapacityDefs } from './ExerciseLibrary';
 import { CapTag, CountUp, DateInput, Icon, LineChart, MonthBars, Sheet } from './ui';
+import { ask } from './dialog';
 
 /** Logro: de dónde arrancó a dónde llegó, con barra proporcional. */
 export function WinCard({ h, i = 0 }: { h: Highlight; i?: number }) {
@@ -468,7 +469,7 @@ function QualitySection({ progress, quality, capSel, you, studentId, onChanged, 
   }).sort((a, b) => (b.list.length ? 1 : 0) - (a.list.length ? 1 : 0) || (b.practice?.recent ?? 0) - (a.practice?.recent ?? 0));
 
   const del = async (id: string) => {
-    if (!window.confirm('¿Borrar este registro de calidad?')) return;
+    if (!(await ask({ title: '¿Borrar este registro de calidad?', confirm: 'Borrar', danger: true }))) return;
     try { await coachApi.deleteQuality(id); onChanged?.(); } catch (e) { toast?.((e as ApiError).message); }
   };
 

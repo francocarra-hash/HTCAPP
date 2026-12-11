@@ -9,6 +9,7 @@ import { Avatar } from './social';
 import { RoutineCompact } from './RoutineView';
 import { cleanRoutine, newBlock, RoutineBuilder, routineCount } from './RoutineBuilder';
 import { DateInput, Icon, Seg, Sheet, TopHeader } from './ui';
+import { ask } from './dialog';
 
 type Start = 'prev' | 'blank' | 'paste';
 
@@ -53,7 +54,7 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
   useEffect(() => () => onWriting?.(false), [onWriting]);
   const leave = onCancel ?? onExit;
   const back = leave && writing
-    ? () => { if (window.confirm('¿Salir sin guardar esta rutina?')) leave(); }
+    ? async () => { if (await ask({ title: '¿Salir sin guardar?', body: 'Se pierde la rutina que estabas armando.', confirm: 'Salir sin guardar', cancel: 'Seguir armando', danger: true })) leave(); }
     : leave;
   const [refIdx, setRefIdx] = useState(0);
   const [refOpen, setRefOpen] = useState(true);
@@ -116,8 +117,8 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
   const refSession = refSessions[refIdx];
   const participants = students.filter((s) => ids.includes(s.id)).map((s) => ({ id: s.id, name: s.name }));
 
-  const pick = (k: Start) => {
-    if (routine && routineCount(routine) > 0 && !window.confirm('Se reemplaza lo que armaste hasta ahora. ¿Seguir?')) return;
+  const pick = async (k: Start) => {
+    if (routine && routineCount(routine) > 0 && !(await ask({ title: '¿Reemplazar lo que armaste?', body: 'Se pierde la rutina que tenés hasta ahora.', confirm: 'Reemplazar' }))) return;
     if (k === 'prev') {
       if (!refSession) { toast('Todavía no hay una sesión anterior: arrancá en blanco.'); return; }
       replaceRoutine(cloneRoutine(refSession.routine));
@@ -182,8 +183,8 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
             </div>
           )}
           <div className="actions">
-            <button className="btn sm" onClick={() => {
-              if (routine && routineCount(routine) > 0 && !window.confirm('Se reemplaza lo que armaste hasta ahora. ¿Seguir?')) return;
+            <button className="btn sm" onClick={async () => {
+              if (routine && routineCount(routine) > 0 && !(await ask({ title: '¿Reemplazar lo que armaste?', body: 'Se pierde la rutina que tenés hasta ahora.', confirm: 'Reemplazar' }))) return;
               replaceRoutine(cloneRoutine(refSession.routine));
               setBaseId(refSession.id);
               setStart('prev');

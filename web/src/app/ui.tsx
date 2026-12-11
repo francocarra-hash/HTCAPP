@@ -1,4 +1,4 @@
-import { InputHTMLAttributes, ReactNode, useEffect, useRef, useState } from 'react';
+import { InputHTMLAttributes, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BrandWord } from './Brand';
 import { toggleTheme, useTheme } from './theme';
@@ -74,7 +74,8 @@ export function CapTag({ id, label, lg, muted }: { id: string; label: string; lg
 export function ThemeToggle({ className = '' }: { className?: string }) {
   const dark = useTheme() === 'dark';
   return (
-    <button type="button" className={`avatar theme-tg ${className}`} onClick={toggleTheme}
+    <button type="button" className={`avatar theme-tg ${className}`}
+      onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); toggleTheme({ x: r.left + r.width / 2, y: r.top + r.height / 2 }); }}
       aria-label={dark ? 'Pasar a modo día (colores claros)' : 'Pasar a modo noche (colores oscuros)'}
       title={dark ? 'Modo día' : 'Modo noche'}>
       {dark ? Icon.sun : Icon.moon}
@@ -147,10 +148,13 @@ export function Seg<T extends string>({ options, value, onChange, small }: {
   );
 }
 
-/** Contenido que entra escalonado (como .enter de la bitácora). */
-export function Enter({ children, k }: { children: ReactNode; k?: string }) {
+/**
+ * Contenido de una vista. Al cambiar `k` (otra pestaña) entra con un fundido corto;
+ * `dir` dice de qué lado viene: 1 si la pestaña nueva está a la derecha, -1 a la izquierda.
+ */
+export function Enter({ children, k, dir = 0 }: { children: ReactNode; k?: string; dir?: number }) {
   return (
-    <div className="enter" key={k}>
+    <div className="enter" key={k} style={{ ['--dx' as string]: `${Math.sign(dir) * 14}px`, ['--dy' as string]: dir ? '0px' : '8px' }}>
       {(Array.isArray(children) ? children : [children]).map((c, i) => (
         <div key={i} style={{ ['--i' as string]: i }}>{c}</div>
       ))}
@@ -158,27 +162,89 @@ export function Enter({ children, k }: { children: ReactNode; k?: string }) {
   );
 }
 
+/** Para saber de qué lado entra una vista: compara la posición actual con la anterior. */
+export function useDirection(index: number): number {
+  const prev = useRef(index);
+  const dir = useRef(0);
+  if (prev.current !== index) { dir.current = index > prev.current ? 1 : -1; prev.current = index; }
+  return dir.current;
+}
+
 export function Skeleton() {
   return <div className="skel" aria-label="Cargando"><i /><i /><i /></div>;
 }
 
+const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+const SHEET_OUT_MS = 240;
+
+/**
+ * Hoja que sube desde abajo. Se cierra con el botón, con Esc, tocando afuera o arrastrándola
+ * hacia abajo desde el encabezado; en todos los casos baja antes de desaparecer.
+ */
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const sheet = useRef<HTMLDivElement>(null);
+  const back = useRef<HTMLDivElement>(null);
+  const closing = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const close = useCallback(() => {
+    if (closing.current) return;
+    closing.current = true;
+    const el = sheet.current, bk = back.current;
+    if (!el || !bk || reducedMotion()) { onCloseRef.current(); return; }
+    el.style.transition = `transform ${SHEET_OUT_MS}ms cubic-bezier(.32, .72, 0, 1)`;
+    el.style.transform = 'translateY(105%)';
+    bk.style.transition = `background-color ${SHEET_OUT_MS}ms ease`;
+    bk.style.backgroundColor = 'transparent';
+    window.setTimeout(() => onCloseRef.current(), SHEET_OUT_MS - 20);
+  }, []);
+
   useEffect(() => {
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && close();
     window.addEventListener('keydown', esc);
     return () => { document.body.style.overflow = prev; window.removeEventListener('keydown', esc); };
-  }, [onClose]);
+  }, [close]);
+
+  // Arrastre: la hoja sigue al dedo sin suavizado; al soltar, cierra si bajó bastante o venía rápido.
+  const drag = useRef<{ y: number; t: number; dy: number; v: number } | null>(null);
+  const onDown = (e: React.PointerEvent) => {
+    if ((e.target as HTMLElement).closest('button, input, a')) return;
+    drag.current = { y: e.clientY, t: e.timeStamp, dy: 0, v: 0 };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    if (sheet.current) sheet.current.style.transition = 'none';
+  };
+  const onMove = (e: React.PointerEvent) => {
+    const d = drag.current, el = sheet.current;
+    if (!d || !el) return;
+    const dy = e.clientY - d.y;
+    const dt = Math.max(1, e.timeStamp - d.t);
+    d.v = (dy - d.dy) / dt; d.dy = dy; d.t = e.timeStamp;
+    // Hacia arriba ofrece resistencia en vez de frenar en seco.
+    el.style.transform = `translateY(${dy > 0 ? dy : dy / 6}px)`;
+  };
+  const onUp = () => {
+    const d = drag.current, el = sheet.current;
+    drag.current = null;
+    if (!d || !el) return;
+    if (d.dy > 120 || (d.dy > 24 && d.v > 0.5)) { close(); return; }
+    el.style.transition = 'transform 280ms cubic-bezier(.22, 1, .36, 1)';
+    el.style.transform = '';
+  };
+
   // En el <body>: dentro de una pantalla animada el position:fixed queda atrapado.
   return createPortal(
-    <div className="bt bt-sheet-back" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="sheet" role="dialog" aria-modal="true" aria-label={title}>
+    <div ref={back} className="bt bt-sheet-back" onClick={(e) => e.target === e.currentTarget && close()}>
+      <div ref={sheet} className="sheet" role="dialog" aria-modal="true" aria-label={title}>
         <div className="in">
-          <div className="grab" />
-          <div className="sheet-h">
-            <h2>{title}</h2>
-            <button className="btn ghost" onClick={onClose}>Cerrar</button>
+          <div className="sheet-drag" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
+            <div className="grab" />
+            <div className="sheet-h">
+              <h2>{title}</h2>
+              <button className="btn ghost" onClick={close}>Cerrar</button>
+            </div>
           </div>
           {children}
         </div>
@@ -188,15 +254,24 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
   );
 }
 
+const TOAST_OUT_MS = 180;
+
 export function useToast(): [ReactNode, (msg: string) => void] {
   const [msg, setMsg] = useState<string | null>(null);
+  const [out, setOut] = useState(false);
   const timer = useRef<number>();
+  const timerOut = useRef<number>();
   const show = (m: string) => {
-    setMsg(m);
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setMsg(null), 3200);
+    window.clearTimeout(timerOut.current);
+    setOut(false);
+    setMsg(m);
+    timer.current = window.setTimeout(() => {
+      setOut(true);
+      timerOut.current = window.setTimeout(() => { setMsg(null); setOut(false); }, TOAST_OUT_MS);
+    }, 3200);
   };
-  return [msg ? <div className="toast" role="status">{msg}</div> : null, show];
+  return [msg ? <div className={`toast${out ? ' out' : ''}`} role="status" key={msg}>{msg}</div> : null, show];
 }
 
 /** Número que cuenta hasta su valor al aparecer. */

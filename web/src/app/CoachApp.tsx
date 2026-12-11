@@ -20,14 +20,16 @@ import { BackupSheet } from './Backup';
 import { RecordSheet } from './Record';
 import { HistoryList, RoutineBlocks } from './RoutineView';
 import { lastRealized, NextCard, ProcessTimeline } from './StudentApp';
-import { Enter, Icon, Seg, Sheet, Skeleton, TabBar, TabDef, TopHeader, useToast } from './ui';
+import { Enter, Icon, Seg, Sheet, Skeleton, TabBar, TabDef, TopHeader, useDirection, useToast } from './ui';
 import { forceTheme } from './theme';
+import { ask } from './dialog';
 
 type Tab = 'hoy' | 'alumnos' | 'planificar' | 'finanzas' | 'asistencia' | 'mas' | 'ejercicios' | 'evaluaciones' | 'comunidad';
 type BarTab = 'hoy' | 'alumnos' | 'planificar' | 'comunidad' | 'mas';
 /** Pantallas que se abren desde "Más" (no tienen pestaña propia abajo). */
 const IN_MAS: Tab[] = ['ejercicios', 'evaluaciones', 'finanzas', 'asistencia'];
 type DetailTab = 'rutina' | 'progreso' | 'historial' | 'informes' | 'agenda' | 'pagos' | 'datos';
+const DETAIL_ORDER: DetailTab[] = ['rutina', 'progreso', 'historial', 'informes', 'agenda', 'pagos', 'datos'];
 
 const TABS: TabDef<BarTab>[] = [
   { id: 'hoy', label: 'Hoy', icon: Icon.calendar },
@@ -623,6 +625,7 @@ function StudentDetail({ id, initialTab, fin, reloadFin, all, right, toast, onBa
   const [profile, setProfile] = useState<Profile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<DetailTab>(initialTab);
+  const dir = useDirection(DETAIL_ORDER.indexOf(tab));
   const [recording, setRecording] = useState<Session | null>(null);
 
   const load = useCallback(() => {
@@ -637,7 +640,7 @@ function StudentDetail({ id, initialTab, fin, reloadFin, all, right, toast, onBa
   const partnerIds = last?.participant_ids.filter((p) => p !== id) ?? [];
 
   const remove = async (sess: Session) => {
-    if (!window.confirm(`¿Borrar la sesión del ${longDate(sess.date)}?${sess.participant_ids.length > 1 ? ' Se borra para todos los que la compartían.' : ''}`)) return;
+    if (!(await ask({ title: `¿Borrar la sesión del ${longDate(sess.date)}?`, body: sess.participant_ids.length > 1 ? 'Se borra para todos los que la compartían.' : undefined, confirm: 'Borrar', danger: true }))) return;
     await coachApi.deleteSession(sess.id);
     toast('Sesión borrada');
     load(); onChanged();
@@ -666,7 +669,7 @@ function StudentDetail({ id, initialTab, fin, reloadFin, all, right, toast, onBa
               </button>
             ))}
           </div>
-          <Enter k={tab}>
+          <Enter k={tab} dir={dir}>
             {tab === 'rutina' && (
               <>
                 <NextCard next={profile.next_sessions[0]} you={false} />
@@ -839,12 +842,12 @@ function DataTab({ profile, toast, onEvaluate, onOpenAssessment, onSaved, onDele
   const others = (assessments ?? []).filter((a) => !linked.has(a.assessment_id));
 
   const resetPw = async () => {
-    if (!window.confirm(`¿Generar una contraseña nueva para ${firstName(s.name)}? La anterior deja de funcionar.`)) return;
+    if (!(await ask({ title: `¿Generar una contraseña nueva para ${firstName(s.name)}?`, body: 'La anterior deja de funcionar.', confirm: 'Generar' }))) return;
     const r = await coachApi.resetPassword(s.id);
     setCreds(r.password);
   };
   const del = async () => {
-    if (!window.confirm(`¿Eliminar a ${s.name}? Se borran su acceso y las sesiones que no compartió con nadie. No se puede deshacer.`)) return;
+    if (!(await ask({ title: `¿Eliminar a ${s.name}?`, body: 'Se borran su acceso y las sesiones que no compartió con nadie. No se puede deshacer.', confirm: 'Eliminar', danger: true }))) return;
     await coachApi.deleteStudent(s.id);
     onDeleted();
   };

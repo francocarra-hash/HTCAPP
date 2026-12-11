@@ -6,6 +6,7 @@ import {
 } from './data';
 import { BrandWord } from './Brand';
 import { CapTag, Icon, Skeleton } from './ui';
+import { ask } from './dialog';
 
 const FEEL = ['', 'muy duro', 'duro', 'bien', 'muy bien', 'genial'];
 const pct = (x: number) => Math.round(x * 100);
@@ -211,7 +212,7 @@ export function ReportsPanel({ studentId, name, phone, toast, onPublished }: {
     } catch (e) { toast((e as ApiError).message); } finally { setBusy(false); }
   };
   const remove = async (r: StoredReport) => {
-    if (!window.confirm(`¿Borrar el informe del ${shortDate(r.period_start)} al ${shortDate(r.period_end)}? ${firstName(name)} deja de verlo.`)) return;
+    if (!(await ask({ title: '¿Borrar el informe?', body: `Es el del ${shortDate(r.period_start)} al ${shortDate(r.period_end)}. ${firstName(name)} deja de verlo.`, confirm: 'Borrar', danger: true }))) return;
     await coachApi.deleteReport(r.id);
     load();
     onPublished();

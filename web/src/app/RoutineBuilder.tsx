@@ -9,6 +9,7 @@ import {
   RoutineItem, uid,
 } from './data';
 import { CapTag, Icon } from './ui';
+import { ask } from './dialog';
 
 const DEFAULT_TITLE: Record<BlockKind, string> = { list: 'Movilidad', circuit: 'Circuito', superset: 'Bloque principal', notes: 'Notas' };
 
@@ -243,7 +244,7 @@ export function RoutineBuilder({ value, onChange, library, participants }: {
                       </button>
                       <button type="button" className="xbtn" aria-label="Duplicar bloque" onClick={() => duplicate(b)}>{Icon.dup}</button>
                       <button type="button" className="xbtn" aria-label="Borrar bloque"
-                        onClick={() => { if (window.confirm(`¿Borrar el bloque “${b.title || KIND_LABEL[b.kind]}”?`)) setBlocks(value.blocks.filter((x) => x.id !== b.id)); }}>
+                        onClick={async () => { if (await ask({ title: `¿Borrar el bloque “${b.title || KIND_LABEL[b.kind]}”?`, body: 'Se borran también sus ejercicios.', confirm: 'Borrar', danger: true })) setBlocks(value.blocks.filter((x) => x.id !== b.id)); }}>
                         {Icon.trash}
                       </button>
                     </div>

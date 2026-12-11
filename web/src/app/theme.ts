@@ -44,10 +44,39 @@ export function setRoleDefault(t: Theme | null): void { roleDefault = t; apply()
 /** Para pantallas que sólo están diseñadas en un tema; `null` vuelve a lo elegido. */
 export function forceTheme(t: Theme | null): void { forced = t; apply(); }
 
-export function toggleTheme(): void {
+type Transition = { ready: Promise<void>; finished: Promise<void> };
+
+/**
+ * Cambia entre día y noche. Si el navegador lo permite, el tema nuevo se abre como un círculo
+ * desde el botón (`from`); si no, cambia de una. Durante el cambio se apagan las transiciones
+ * de color para que no se animen todas a la vez.
+ */
+export function toggleTheme(from?: { x: number; y: number }): void {
   const next: Theme = currentTheme() === 'dark' ? 'light' : 'dark';
-  try { localStorage.setItem(KEY, next); } catch { /* sin almacenamiento: dura hasta recargar */ roleDefault = next; }
-  apply();
+  const flip = () => {
+    try { localStorage.setItem(KEY, next); } catch { /* sin almacenamiento: dura hasta recargar */ roleDefault = next; }
+    apply();
+  };
+  const root = document.documentElement;
+  const start = (document as Document & { startViewTransition?: (cb: () => void) => Transition }).startViewTransition;
+  const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  root.dataset.themeSwitching = '';
+  const done = () => { delete root.dataset.themeSwitching; };
+  if (!start || !from || calm) {
+    flip();
+    void root.offsetHeight;
+    requestAnimationFrame(done);
+    return;
+  }
+  const r = Math.hypot(Math.max(from.x, window.innerWidth - from.x), Math.max(from.y, window.innerHeight - from.y));
+  const t = start.call(document, flip);
+  t.ready.then(() => {
+    root.animate(
+      { clipPath: [`circle(0px at ${from.x}px ${from.y}px)`, `circle(${r}px at ${from.x}px ${from.y}px)`] },
+      { duration: 480, easing: 'cubic-bezier(.22, 1, .36, 1)', pseudoElement: '::view-transition-new(root)' },
+    );
+  }).catch(() => undefined);
+  t.finished.then(done, done);
 }
 
 export function useTheme(): Theme {

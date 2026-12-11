@@ -4,6 +4,8 @@ import Login from './Login';
 import CoachApp from './app/CoachApp';
 import StudentApp from './app/StudentApp';
 import { setRoleDefault } from './app/theme';
+import { DialogHost } from './app/dialog';
+import { BrandSymbol } from './app/Brand';
 
 type State =
   | { kind: 'loading' }
@@ -38,8 +40,14 @@ export default function App() {
     window.scrollTo(0, 0);
   };
 
-  if (state.kind === 'loading') return null;
-  if (state.kind === 'login') return <Login onDone={(_role: Role) => bootstrap()} />;
-  if (state.kind === 'student') return <StudentApp onLogout={logout} />;
-  return <CoachApp onLogout={logout} authEnabled={state.authEnabled} />;
+  // Mientras se averigua quién entra: el símbolo, con los puntos latiendo.
+  if (state.kind === 'loading') return <div className="bt bt-splash"><BrandSymbol pulse /></div>;
+  return (
+    <>
+      {state.kind === 'login' ? <Login onDone={(_role: Role) => bootstrap()} />
+        : state.kind === 'student' ? <StudentApp onLogout={logout} />
+        : <CoachApp onLogout={logout} authEnabled={state.authEnabled} />}
+      <DialogHost />
+    </>
+  );
 }

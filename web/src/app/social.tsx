@@ -6,6 +6,7 @@ import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, 
 import { ApiError, getToken } from '../api';
 import { CommunityMessage, initials, longDate, Person, socialApi } from './data';
 import { Icon, Sheet, Skeleton } from './ui';
+import { ask } from './dialog';
 
 // ── personas (nombre + foto) ────────────────────────────────────────────────
 
@@ -233,7 +234,7 @@ export function Community({ isCoach, toast, onRead }: { isCoach: boolean; toast:
   };
   const remove = async (id: string) => {
     setMenu(null);
-    if (!window.confirm('¿Borrar este mensaje? Deja de verse para todos.')) return;
+    if (!(await ask({ title: '¿Borrar este mensaje?', body: 'Deja de verse para todos.', confirm: 'Borrar', danger: true }))) return;
     try { await socialApi.deleteMessage(id); setMsgs((m) => (m ?? []).filter((x) => x.id !== id)); } catch (e) { toast((e as ApiError).message); }
   };
 

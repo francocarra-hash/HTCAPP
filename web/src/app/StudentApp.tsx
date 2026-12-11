@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ApiError } from '../api';
 import {
-  CAP_LABEL, firstName, initials, longDate, Occurrence, ProcessPhase, Profile, relDays, Session, studentApi, todayIso,
+  addDays, CAP_LABEL, CapacityId, firstName, longDate, Occurrence, ProcessPhase, Profile, relDays, Session, studentApi, todayIso,
   whenLabel, cap,
 } from './data';
+import { CapSheet, MethodSheet, PrincipleCard, Welcome, welcomeSeen } from './Method';
 import { ProgressView, WinCard } from './ProgressView';
 import { StudentReports } from './Report';
 import { HistoryList, RoutineBlocks, RoutinePlayer } from './RoutineView';
-import { CapTag, Enter, Icon, Skeleton, TabBar, TabDef, TopHeader, useToast } from './ui';
+import { CapTag, Enter, Icon, Skeleton, TabBar, TabDef, TopHeader, useDirection, useToast } from './ui';
 import { Avatar, Community, PeopleProvider, PhotoPicker, usePeople, useUnread } from './social';
 import { MyPlan } from './MyPlan';
 import { RecordSheet } from './Record';
@@ -65,6 +66,10 @@ function StudentHome({ onLogout }: { onLogout: () => void }) {
   const [prog, setProg] = useState<{ done: number; total: number } | null>(null);
   const [toast, showToast] = useToast();
   const [recording, setRecording] = useState<Session | null>(null);
+  const [method, setMethod] = useState(false);
+  const [capOpen, setCapOpen] = useState<CapacityId | null>(null);
+  const [welcome, setWelcome] = useState(() => !welcomeSeen());
+  const dir = useDirection(TABS.findIndex((t) => t.id === tab));
 
   const load = useCallback(() => {
     studentApi.me().then(setProfile).catch((e: Error) => setError(e.message));
@@ -88,7 +93,7 @@ function StudentHome({ onLogout }: { onLogout: () => void }) {
     : tab === 'hoy'
       ? pending
         ? <><span>Para el <b>{longDate(pending.date)}</b></span>{prog && <span><b>{prog.done}</b> de {prog.total}</span>}</>
-        : <span>Hola, {firstName(profile.student.name)} 👋</span>
+        : <span>Hola, {firstName(profile.student.name)}</span>
       : tab === 'progreso' ? <span>Tus marcas y tu constancia</span>
       : tab === 'historial' ? <span>{profile.sessions.length} sesiones</span>
       : tab === 'comunidad' ? <span>Tu profe y el grupo</span>
@@ -107,7 +112,7 @@ function StudentHome({ onLogout }: { onLogout: () => void }) {
             {error ? <p className="empty">No se pudo cargar tu información: {error}</p>
               : !profile ? <Skeleton />
               : (
-                <Enter k={tab}>
+                <Enter k={tab} dir={dir}>
                   {tab === 'hoy' && (profile.reports ?? []).some((r) => !r.seen_at) && (
                     <StudentReports reports={(profile.reports ?? []).filter((r) => !r.seen_at).slice(0, 1)} onSeen={markSeen} />
                   )}
@@ -116,7 +121,7 @@ function StudentHome({ onLogout }: { onLogout: () => void }) {
                       <RoutinePlayer key={pending.id} session={pending} studentId={profile.student.id} studentName={profile.student.name}
                         onProgress={onProgress} onDone={() => { setProg(null); load(); }} toast={showToast} />
                     )
-                    : <TodayIdle profile={profile} last={last} />)}
+                    : <TodayIdle profile={profile} last={last} onMethod={() => setMethod(true)} />)}
                   {tab === 'progreso' && (
                     <>
                       <StudentReports reports={profile.reports ?? []} onSeen={markSeen} />
@@ -128,6 +133,7 @@ function StudentHome({ onLogout }: { onLogout: () => void }) {
                   {tab === 'comunidad' && <Community isCoach={false} toast={showToast} onRead={reloadUnread} />}
                   {tab === 'perfil' && (
                     <ProfileTab profile={profile} onLogout={onLogout} onSaved={() => showToast('Contraseña actualizada')} toast={showToast}
+                      onMethod={() => setMethod(true)} onCapacity={setCapOpen}
                       onData={() => { load(); reloadPeople(); showToast('Datos guardados'); }} />
                   )}
                 </Enter>
@@ -139,31 +145,86 @@ function StudentHome({ onLogout }: { onLogout: () => void }) {
         <RecordSheet session={recording} studentId={profile.student.id} studentName={profile.student.name} mode="client" toast={showToast}
           onClose={() => setRecording(null)} />
       )}
+      {method && <MethodSheet onClose={() => setMethod(false)} onCapacity={setCapOpen} />}
+      {capOpen && <CapSheet id={capOpen} onClose={() => setCapOpen(null)} />}
+      {welcome && profile && <Welcome name={profile.student.name} onDone={() => setWelcome(false)} />}
       <TabBar tabs={TABS} current={tab} onChange={go} />
       {toast}
     </div>
   );
 }
 
-function TodayIdle({ profile, last }: { profile: Profile; last: Session | undefined }) {
+const DAY_LETTER = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+
+/** La semana en curso: los días que entrenó y los que tiene agendados. */
+function WeekStrip({ profile }: { profile: Profile }) {
+  const today = todayIso();
+  const dow = (new Date(`${today}T12:00:00`).getDay() + 6) % 7;
+  const monday = addDays(today, -dow);
+  const me = profile.student.id;
+  const trained = new Set(profile.sessions
+    .filter((x) => x.status === 'done' || x.completions.some((c) => c.student_id === me && c.completed_at))
+    .map((x) => x.date));
+  const planned = new Set([
+    ...profile.next_sessions.map((o) => o.date),
+    ...profile.sessions.filter((x) => x.status === 'planned').map((x) => x.date),
+  ]);
+  const days = DAY_LETTER.map((letter, i) => {
+    const date = addDays(monday, i);
+    const state = trained.has(date) ? 'done' : planned.has(date) && date >= today ? 'plan' : '';
+    return { letter, date, state, today: date === today };
+  });
+  const nDone = days.filter((d) => d.state === 'done').length;
+  const nPlan = days.filter((d) => d.state === 'plan').length;
+  const summary = [
+    nDone ? `${nDone} ${nDone === 1 ? 'sesión hecha' : 'sesiones hechas'}` : null,
+    nPlan ? `${nPlan} ${nPlan === 1 ? 'agendada' : 'agendadas'}` : null,
+  ].filter(Boolean).join(' · ') || 'Todavía sin sesiones esta semana';
+  return (
+    <>
+      <div className="week" role="img" aria-label={`Tu semana: ${summary}`}>
+        {days.map((d) => (
+          <div key={d.date} className={`${d.state}${d.today ? ' today' : ''}`}>
+            <span>{d.letter}</span>
+            <i>{d.state === 'done' ? Icon.check : Number(d.date.slice(8))}</i>
+          </div>
+        ))}
+      </div>
+      <div className="week-l"><span>{summary}</span></div>
+    </>
+  );
+}
+
+function TodayIdle({ profile, last, onMethod }: { profile: Profile; last: Session | undefined; onMethod: () => void }) {
   const names = new Map(profile.partners.map((p) => [p.id, p.name]));
   const partner = last ? partnersOf(last, profile.student.id, names) : '';
   const own = last?.completions.find((c) => c.student_id === profile.student.id);
+  const { stats } = profile.progress;
   return (
     <>
+      {stats.sessions > 0 && (
+        <div className="wkhead">
+          <div className="wk">Semana {stats.process_week}<small>de tu proceso · {stats.sessions} {stats.sessions === 1 ? 'sesión' : 'sesiones'}</small></div>
+          {stats.streak_weeks > 0 && (
+            <div className="side">
+              <b>{Icon.flame}{stats.streak_weeks}</b>
+              <small>{stats.streak_weeks === 1 ? 'semana seguida' : 'semanas seguidas'}</small>
+            </div>
+          )}
+        </div>
+      )}
+      <WeekStrip profile={profile} />
       <NextCard next={profile.next_sessions[0]} you />
-      <div className="phase" style={{ marginTop: 12 }}>
-        <span className="ph-tag">Al día</span>
-        <div>Tu profe te asigna la próxima rutina y aparece acá para que la hagas y la tildes.</div>
-      </div>
+      <p className="hint" style={{ margin: '12px 2px 0' }}>Estás al día. Cuando tu profe te asigne la próxima rutina, aparece acá.</p>
+      <PrincipleCard onOpen={onMethod} />
       {last && (
         <>
-          <div className="card-h" style={{ marginTop: 20 }}>
+          <div className="card-h" style={{ marginTop: 22 }}>
             <h2>Tu última sesión</h2>
             <span className="mini">{relDays(last.date)}</span>
           </div>
           <p className="hint" style={{ marginTop: 2 }}>
-            {cap(longDate(last.date))}{partner ? ` · con ${partner}` : ''}{own?.completed_at ? ' · terminada ✓' : ''}
+            {cap(longDate(last.date))}{partner ? ` · con ${partner}` : ''}{own?.completed_at ? ' · terminada' : ''}
           </p>
           <RoutineBlocks routine={last.routine} viewer={firstName(profile.student.name)} defaultOpen={null} />
         </>
@@ -203,8 +264,9 @@ export function ProcessTimeline({ phases }: { phases: ProcessPhase[] }) {
   );
 }
 
-function ProfileTab({ profile, onLogout, onSaved, onData, toast }: {
+function ProfileTab({ profile, onLogout, onSaved, onData, toast, onMethod, onCapacity }: {
   profile: Profile; onLogout: () => void; onSaved: () => void; onData: () => void; toast: (m: string) => void;
+  onMethod: () => void; onCapacity: (c: CapacityId) => void;
 }) {
   const s = profile.student;
   const { stats, highlights, capacities } = profile.progress;
@@ -282,18 +344,24 @@ function ProfileTab({ profile, onLogout, onSaved, onData, toast }: {
       {capacities.length > 0 && (
         <section className="card">
           <h2>Tus capacidades</h2>
-          <div style={{ display: 'grid', gap: 10, marginTop: 12 }}>
+          <div className="hint">Tocá una para ver qué es y para qué la entrenamos.</div>
+          <div style={{ marginTop: 8 }}>
             {capacities.map((c) => (
-              <div key={c.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'center' }}>
+              <button key={c.id} className="rowlink" onClick={() => onCapacity(c.id)}>
                 <CapTag id={c.id} label={CAP_LABEL[c.id]} lg />
-                <span style={{ fontFamily: 'var(--f-data)', fontSize: 12.5, color: 'var(--muted)', textAlign: 'right' }}>
-                  {c.improved ? `${c.improved} ${c.improved === 1 ? 'mejoró' : 'mejoraron'}` : `${c.sessions} sesiones`}
-                </span>
-              </div>
+                <span className="v">{c.improved ? `${c.improved} ${c.improved === 1 ? 'mejoró' : 'mejoraron'}` : `${c.sessions} sesiones`}</span>
+                {Icon.chev}
+              </button>
             ))}
           </div>
         </section>
       )}
+
+      <section className="card" style={{ paddingBlock: 6 }}>
+        <button className="rowlink" onClick={onMethod}>
+          <b>Cómo trabajamos</b><span className="v">Los principios del método</span>{Icon.chev}
+        </button>
+      </section>
 
       <MyData profile={profile} onSaved={onData} toast={toast} />
 
