@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useMemo, useState } from 'react';
+import { ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../api';
 import {
   cloneRoutine, keepIds, routineToText, coachApi, ExerciseEntry, longDate, PreviewSession, Profile, relDays, Routine, Session, shortDate,
@@ -45,6 +45,8 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
   const [title, setTitle] = useState(editing?.title ?? '');
   const [routine, setRoutine] = useState<Routine | null>(editing ? cloneKeepIds(editing.routine) : null);
   const [start, setStart] = useState<Start | null>(editing ? 'prev' : null);
+  // Sesión que se usó como base: no se repite en el panel de referencia (ya está en la hoja).
+  const [baseId, setBaseId] = useState<string | null>(null);
   const [ref, setRef] = useState<Profile | null>(null);
   const writing = routine != null;
   useEffect(() => { onWriting?.(writing); }, [writing, onWriting]);
@@ -102,8 +104,14 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
   }, [ids[0]]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const refSessions = useMemo(
-    () => (ref?.sessions ?? []).filter((s) => s.id !== editing?.id).slice(-4).reverse(),
-    [ref, editing?.id],
+    () => (ref?.sessions ?? []).filter((s) => s.id !== editing?.id && s.id !== baseId).slice(-4).reverse(),
+    [ref, editing?.id, baseId],
+  );
+  useEffect(() => { setRefIdx(0); }, [baseId]);
+  // Todas las sesiones anteriores del alumno, de la más vieja a la más nueva, para leerlas arriba de la hoja (como en sus notas).
+  const history = useMemo(
+    () => (ref?.sessions ?? []).filter((s) => s.id !== editing?.id && s.date <= (editing?.date ?? date)),
+    [ref, editing, date],
   );
   const refSession = refSessions[refIdx];
   const participants = students.filter((s) => ids.includes(s.id)).map((s) => ({ id: s.id, name: s.name }));
@@ -113,8 +121,10 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
     if (k === 'prev') {
       if (!refSession) { toast('Todavía no hay una sesión anterior: arrancá en blanco.'); return; }
       replaceRoutine(cloneRoutine(refSession.routine));
+      setBaseId(refSession.id);
     } else if (k === 'blank') {
       replaceRoutine({ blocks: [newBlock('list'), newBlock('circuit'), newBlock('superset')] });
+      setBaseId(null);
     } else {
       setPasting(true);
       return;
@@ -175,6 +185,7 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
             <button className="btn sm" onClick={() => {
               if (routine && routineCount(routine) > 0 && !window.confirm('Se reemplaza lo que armaste hasta ahora. ¿Seguir?')) return;
               replaceRoutine(cloneRoutine(refSession.routine));
+              setBaseId(refSession.id);
               setStart('prev');
             }}>{Icon.copyPrev} Usar como base</button>
           </div>
@@ -264,8 +275,8 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
           )}
           {routine && mode === 'texto' && (
             <section className="card textmode">
-              <textarea className="mono" value={text} spellCheck={false} aria-label="Rutina en texto"
-                onChange={(e) => { setText(e.target.value); setTextDirty(true); }} />
+              <TextSheet history={history} date={editing?.date ?? date} who={firstStudent ? firstName(firstStudent.name) : null}
+                value={text} onChange={(v) => { setText(v); setTextDirty(true); }} />
               <p className="hint" style={{ fontSize: 12 }}>
                 Como en tus notas: movilidad separada con " - ", circuitos entre [ ] con "x2" al final (estaciones con " - ", alternados con "/"),
                 bloque principal en renglones A1, A2… y "x3" abajo. Al volver a Bloques o al guardar se lee el texto; los nombres de los bloques vuelven a los de siempre.
@@ -308,7 +319,7 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
 
       {pasting && (
         <PasteSheet ids={ids} date={date} onClose={() => setPasting(false)}
-          onRoutine={(r) => { replaceRoutine(r); setStart('paste'); setPasting(false); }}
+          onRoutine={(r) => { replaceRoutine(r); setBaseId(null); setStart('paste'); setPasting(false); }}
           onImported={(n) => { setPasting(false); onSaved(ids, `${n} sesiones importadas`); }} />
       )}
     </>
@@ -316,6 +327,57 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
 }
 
 /** Al editar se conservan los ids: las notas y checks de los alumnos siguen apuntando bien. */
+/**
+ * La hoja del modo Texto, como sus notas de siempre: arriba (subiendo) todas las
+ * sesiones anteriores del alumno, para leer y copiar; abajo, la sesión que se
+ * está escribiendo. Abre mostrando la sesión nueva.
+ */
+function TextSheet({ history, date, who, value, onChange }: {
+  history: Session[]; date: string; who: string | null; value: string; onChange: (v: string) => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const mine = useRef<HTMLDivElement>(null);
+  // El cuadro crece con el texto: la que scrollea es la hoja entera.
+  useLayoutEffect(() => {
+    const t = area.current;
+    if (!t) return;
+    t.style.height = 'auto';
+    t.style.height = `${Math.max(t.scrollHeight + 4, 280)}px`;
+  }, [value]);
+  // Al abrir (o cuando llega el historial): la hoja entera a la vista, sin quedar tapada por la barra de guardar,
+  // y adentro, la sesión nueva (el historial queda arriba, para subir).
+  useLayoutEffect(() => {
+    const b = box.current, m = mine.current;
+    if (!b || !m) return;
+    b.scrollTop = Math.max(0, m.offsetTop - b.offsetTop - 8);
+    const bar = document.querySelector('.savebar')?.getBoundingClientRect().height ?? 0;
+    const r = b.getBoundingClientRect();
+    const room = window.innerHeight - bar - 16;
+    if (r.bottom > room) window.scrollBy({ top: Math.min(r.bottom - room, r.top - 12) });
+  }, [history.length]);
+  return (
+    <div className="tsheet" ref={box}>
+      {history.length > 0 && (
+        <div className="tsheet-hist" aria-label="Sesiones anteriores">
+          <p className="tsheet-top">{history.length === 1 ? '1 sesión anterior' : `${history.length} sesiones anteriores`}{who ? ` de ${who}` : ''} · de la más vieja a la más nueva</p>
+          {history.map((s) => (
+            <div key={s.id} className="tsheet-s">
+              <div className="tsheet-h">{cap(longDate(s.date))}{s.title ? ` · ${s.title}` : ''}{s.status === 'planned' ? ' · asignada' : ''}</div>
+              <pre>{routineToText(s.routine) || '(sin rutina)'}</pre>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="tsheet-new" ref={mine}>
+        <div className="tsheet-h now">Esta sesión · {cap(longDate(date))}</div>
+        <textarea ref={area} className="mono" value={value} spellCheck={false} aria-label="Rutina en texto"
+          onChange={(e) => onChange(e.target.value)} />
+      </div>
+    </div>
+  );
+}
+
 function cloneKeepIds(r: Routine): Routine {
   return JSON.parse(JSON.stringify(r)) as Routine;
 }

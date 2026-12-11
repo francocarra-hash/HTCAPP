@@ -145,3 +145,14 @@ probar. El servidor tiene que estar prendido (instancia paga de Render): en la
 gratuita se duerme y además no deja mandar mails.
 
 Código: `src/training/backup.ts`; pruebas en `src/__tests__/backup.test.ts`.
+
+## Planificar en modo Texto: historial en la hoja
+
+En Planificar, con el editor en **Texto**, la hoja funciona como las notas de
+siempre de Nico: abajo, "Esta sesión" (lo que se está escribiendo); subiendo,
+todas las sesiones anteriores del alumno con su fecha, de la más vieja a la
+más nueva, para leerlas o copiar algo. Al abrir, la hoja muestra la sesión
+nueva. Sólo se guarda lo que está en "Esta sesión".
+
+El panel **Referencia** de la derecha ya no repite la sesión que se usó como
+base (la que está en la hoja): arranca desde la anterior a esa.
