@@ -30,7 +30,7 @@ test('la copia trae todo lo cargado, sin contraseñas, y queda registrada', asyn
   expect((await request(a).get('/api/training/backup/last').set('Authorization', auth)).body.last).toBeNull();
   const r = await request(a).get('/api/training/backup').set('Authorization', auth);
   expect(r.status).toBe(200);
-  expect(r.body).toMatchObject({ app: 'HTC', format: 1 });
+  expect(r.body).toMatchObject({ app: 'Autonom', format: 1 });
   expect(r.body.students).toEqual([expect.objectContaining({ id, name: 'Ana Ruiz' })]);
   expect(JSON.stringify(r.body)).not.toMatch(/password|scrypt/i);
   expect(r.body.sessions).toHaveLength(1);
@@ -78,7 +78,7 @@ describe('copia automática por mail', () => {
     const sent: Array<{ subject: string; attachments: Array<{ filename: string; content: Buffer }> }> = [];
     const st = await sendBackup(repo, { host: 'h', port: 465, user: 'u@example.com', pass: 'p', to: 'u@example.com' }, async (_cfg, msg) => { sent.push(msg); });
     expect(st.ok).toBe(true);
-    expect(sent[0]!.subject).toMatch(/^HTC · Copia de seguridad del \d\d\/\d\d\/\d{4}$/);
+    expect(sent[0]!.subject).toMatch(/^Autonom · Copia de seguridad del \d\d\/\d\d\/\d{4}$/);
     const [json, txt] = sent[0]!.attachments;
     const data = JSON.parse(gunzipSync(json!.content).toString('utf8'));
     expect(data.students).toEqual([expect.objectContaining({ name: 'Ana Ruiz' })]);

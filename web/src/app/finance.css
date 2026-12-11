@@ -101,8 +101,8 @@
   .bt .rp-preview { margin-top: 12px; }
   .bt .report { max-width: 720px; margin: 0 auto; background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 24px 20px; }
   .bt .rp-h { border-bottom: 1px solid var(--line); padding-bottom: 16px; }
-  .bt .rp-brand { display: flex; gap: 10px; align-items: baseline; }
-  .bt .rp-brand b { font-family: var(--f-display); font-stretch: 112%; font-weight: 700; font-size: 22px; }
+  .bt .rp-brand { display: flex; gap: 12px; align-items: center; }
+  .bt .rp-brand svg { height: 15px; width: auto; color: var(--logo); }
   .bt .rp-brand span { font-family: var(--f-data); font-size: 10.5px; color: var(--muted); }
   .bt .rp-h h1 { font-family: var(--f-display); font-stretch: 112%; font-weight: 700; font-size: 34px; margin: 10px 0 2px; line-height: 1; }
   .bt .rp-h p { margin: 0; color: var(--muted); font-size: 14px; }
@@ -156,7 +156,7 @@
   .print-root {
     color-scheme: light;
     --bg: #F7F5F0; --surface: #FFFFFF; --raised: #FFFFFF; --ink: #1D2023; --ink-2: #3C4145; --muted: #606364; --line: #D8D3C9;
-    --accent: #536F58; --accent-ink: #FFFFFF; --accent-soft: #DDE5DB; --good: #4A6650; --good-soft: #DDE5DB;
+    --accent: #536F58; --accent-ink: #FFFFFF; --accent-soft: #DDE5DB; --good: #4A6650; --good-soft: #DDE5DB; --logo: #353534;
     --cap-fuerza: #2a78d6; --cap-reactividad: #eb6834; --cap-movilidad: #1baf7a; --cap-estabilidad: #eda100; --cap-control_motor: #e87ba4; --cap-resistencia: #008300;
     color: #1D2023;
   }

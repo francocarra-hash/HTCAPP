@@ -44,7 +44,7 @@ export function createCalendarRouter(repo: TrainingRepository): Router {
       const events = calendarEvents(await repo.listStudents(), addDays(today, -30), addDays(today, 180));
       res.set('Cache-Control', 'no-store');
       res.type('text/calendar; charset=utf-8').send(toIcs(events, {
-        name: 'HTC · Clases', tz: process.env.HTC_TZ ?? 'America/Argentina/Buenos_Aires', minutes: classMinutes(),
+        name: 'Autonom · Clases', tz: process.env.HTC_TZ ?? 'America/Argentina/Buenos_Aires', minutes: classMinutes(),
       }));
     } catch (e) {
       console.error('[calendar]', e);

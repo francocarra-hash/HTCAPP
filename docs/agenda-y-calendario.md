@@ -108,11 +108,11 @@ Código: `src/training/autosession.ts` (columna `auto_from` en
 **Más → Copia de seguridad** descarga todo lo cargado, para guardarlo fuera de
 la app (Drive, iCloud, la compu):
 
-- **Copia completa** (`htc-copia-AAAA-MM-DD.json`): alumnos (sin contraseñas),
+- **Copia completa** (`autonom-copia-AAAA-MM-DD.json`): alumnos (sin contraseñas),
   sesiones con su rutina, asistencia, pagos, períodos, informes, lo realizado,
   respuestas, calidad del movimiento, biblioteca de ejercicios y registro de
   cambios. Es la que sirve para recuperar todo.
-- **Rutinas para leer** (`htc-rutinas-AAAA-MM-DD.txt`): las rutinas de cada
+- **Rutinas para leer** (`autonom-rutinas-AAAA-MM-DD.txt`): las rutinas de cada
   alumno con el formato de siempre, de la más nueva a la más vieja, para
   abrirlas sin la app.
 
@@ -123,8 +123,8 @@ La pantalla muestra cuándo se descargó la última copia. Rutas:
 ### Copia automática por mail (los viernes)
 
 El servidor manda solo, todos los viernes desde las 8 (hora de Buenos Aires),
-un mail con la copia completa (`htc-copia-AAAA-MM-DD.json.gz`) y las rutinas en
-texto (`htc-rutinas-AAAA-MM-DD.txt`). Si el viernes no pudo, lo reintenta cada
+un mail con la copia completa (`autonom-copia-AAAA-MM-DD.json.gz`) y las rutinas en
+texto (`autonom-rutinas-AAAA-MM-DD.txt`). Si el viernes no pudo, lo reintenta cada
 media hora hasta el domingo. Manda una sola por semana.
 
 Se activa con variables de entorno en Render (servicio `htc-platform` →

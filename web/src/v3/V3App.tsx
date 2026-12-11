@@ -184,7 +184,7 @@ export default function V3App({ prefill, openId, onAssessed, embedded }: V3AppPr
           {embedded ? <div /> : (
             <div>
               <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Evaluaciones</h1>
-              <p className="mt-1 text-sm text-slate-500">HTC OS v3.0 · Health Gates → Clasificación → Movement → Roadmap</p>
+              <p className="mt-1 text-sm text-slate-500">Autonom OS v3.0 · Health Gates → Clasificación → Movement → Roadmap</p>
             </div>
           )}
           <button onClick={() => { reset(); setView({ name: 'new' }); }}

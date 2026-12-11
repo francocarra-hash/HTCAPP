@@ -394,16 +394,16 @@ export function makeFin(d: FinanceData): Fin {
       const r = c.restan ?? 0;
       return r <= 0
         ? (r < 0
-          ? `Hola ${nombre}! Ya arrancaste el paquete nuevo de clases de HTC; cuando puedas, me pasás el pago (${money(c.monto, c.moneda)}). Gracias!`
-          : `Hola ${nombre}! Te aviso que terminaste el paquete de clases de HTC. Después de la próxima clase${c.due ? ` (${shortDate(c.due)})` : ''} toca renovar: ${money(c.monto, c.moneda)}. Gracias!`)
-        : `Hola ${nombre}! Te ${r === 1 ? 'queda 1 clase' : `quedan ${r} clases`} del paquete de HTC${c.due ? `; después de la clase del ${shortDate(c.due)} toca renovar` : ''} (${money(c.monto, c.moneda)}). Gracias!`;
+          ? `Hola ${nombre}! Ya arrancaste el paquete nuevo de clases de Autonom; cuando puedas, me pasás el pago (${money(c.monto, c.moneda)}). Gracias!`
+          : `Hola ${nombre}! Te aviso que terminaste el paquete de clases de Autonom. Después de la próxima clase${c.due ? ` (${shortDate(c.due)})` : ''} toca renovar: ${money(c.monto, c.moneda)}. Gracias!`)
+        : `Hola ${nombre}! Te ${r === 1 ? 'queda 1 clase' : `quedan ${r} clases`} del paquete de Autonom${c.due ? `; después de la clase del ${shortDate(c.due)} toca renovar` : ''} (${money(c.monto, c.moneda)}). Gracias!`;
     }
     if (m === 'mensual') {
       return c.k === 'debe'
-        ? `Hola ${nombre}! Te escribo porque todavía no tengo registrado el pago de HTC del mes (era después de la clase del ${c.due ? shortDate(c.due) : '—'}, ${money(c.monto, c.moneda)}). Cuando puedas, avisame. Gracias!`
-        : `Hola ${nombre}! Te recuerdo que después de la clase del ${c.due ? shortDate(c.due) : '—'} toca el pago mensual de HTC (${money(c.monto, c.moneda)}). Gracias!`;
+        ? `Hola ${nombre}! Te escribo porque todavía no tengo registrado el pago de Autonom del mes (era después de la clase del ${c.due ? shortDate(c.due) : '—'}, ${money(c.monto, c.moneda)}). Cuando puedas, avisame. Gracias!`
+        : `Hola ${nombre}! Te recuerdo que después de la clase del ${c.due ? shortDate(c.due) : '—'} toca el pago mensual de Autonom (${money(c.monto, c.moneda)}). Gracias!`;
     }
-    return `Hola ${nombre}! Ya casi terminás tu programación de HTC. Para armarte la próxima son ${money(c.monto, c.moneda)}. Gracias!`;
+    return `Hola ${nombre}! Ya casi terminás tu programación de Autonom. Para armarte la próxima son ${money(c.monto, c.moneda)}. Gracias!`;
   };
 
   const puntualidad = (s: FinanceStudent, ini: string) => {

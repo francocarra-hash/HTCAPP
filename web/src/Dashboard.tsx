@@ -38,7 +38,7 @@ export default function Dashboard({ onNew, onOpenDecision }: {
             <p className="text-lg font-semibold text-slate-700">Todavía no hay evaluaciones</p>
             <p className="mx-auto mt-2 max-w-md text-sm text-slate-500">
               Cargá la primera evaluación para que el Decision Engine identifique el bottleneck
-              principal y proponga el pathway HTC.
+              principal y proponga el pathway Autonom.
             </p>
             <button
               onClick={onNew}

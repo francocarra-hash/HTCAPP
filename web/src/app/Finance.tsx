@@ -36,7 +36,7 @@ export function HoyView({ fin, right, onOpen, onAttendance, reload, toast }: {
   if (!fin) {
     return (
       <>
-        <TopHeader title="Hoy" right={right} />
+        <TopHeader title="Autonom" brand right={right} />
         <Skeleton />
       </>
     );
@@ -61,7 +61,7 @@ export function HoyView({ fin, right, onOpen, onAttendance, reload, toast }: {
 
   return (
     <>
-      <TopHeader title="Hoy en HTC" sub={sub} right={right} />
+      <TopHeader title="Autonom" brand sub={sub} right={right} />
       <Enter>
         <Ahora fin={fin} onOpen={onOpen} onAttendance={onAttendance} />
 

@@ -6,8 +6,32 @@
     <meta name="theme-color" content="#EDEAE3" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#16181A" media="(prefers-color-scheme: dark)" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-title" content="HTC" />
-    <title>HTC — Entrenamiento</title>
+    <meta name="apple-mobile-web-app-title" content="Autonom" />
+    <meta name="application-name" content="Autonom" />
+    <title>Autonom by Nico Carra</title>
+    <meta name="description" content="Tu cuerpo, en constante desarrollo. Tu rutina, tu progreso y tus clases con Nico Carra." />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Autonom" />
+    <meta property="og:title" content="Autonom by Nico Carra" />
+    <meta property="og:description" content="Tu cuerpo, en constante desarrollo." />
+    <meta property="og:image" content="https://htc-platform.onrender.com/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script>
+      // Modo día / noche elegido con el botón: se aplica antes de pintar, para que no parpadee.
+      try {
+        var t = localStorage.getItem('autonom-tema');
+        if (t === 'light' || t === 'dark') {
+          document.documentElement.dataset.theme = t;
+          var c = t === 'dark' ? '#16181A' : '#EDEAE3';
+          document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) { m.content = c; });
+        }
+      } catch (e) {}
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

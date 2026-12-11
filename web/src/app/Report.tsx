@@ -4,6 +4,7 @@ import { ApiError } from '../api';
 import {
   ASPECT_LABEL, CAP_LABEL, coachApi, QUALITY_SCORE, Cycle, firstName, fmtValue, longDate, pctGain, ReportData, shortDate, StoredReport, studentApi, timeAgo,
 } from './data';
+import { BrandWord } from './Brand';
 import { CapTag, Icon, Skeleton } from './ui';
 
 const FEEL = ['', 'muy duro', 'duro', 'bien', 'muy bien', 'genial'];
@@ -22,7 +23,7 @@ export function ReportView({ data, message, nextGoal, publishedAt }: {
   return (
     <article className="report">
       <header className="rp-h">
-        <div className="rp-brand"><b>HTC</b><span>Informe de progreso</span></div>
+        <div className="rp-brand"><BrandWord /><span>Informe de progreso</span></div>
         <h1>{r.student_name}</h1>
         <p>Ciclo {r.cycle} · semanas {r.week_from} a {r.week_to} de tu proceso · {shortDate(r.start)} al {shortDate(r.end)}</p>
       </header>
@@ -142,7 +143,7 @@ export function ReportView({ data, message, nextGoal, publishedAt }: {
           {nextGoal && <><h2>Objetivo para las próximas 4 semanas</h2><p>{nextGoal}</p></>}
         </section>
       )}
-      <footer className="rp-f">HTC · {publishedAt ? `Publicado el ${longDate(publishedAt.slice(0, 10))}` : 'Vista previa'}</footer>
+      <footer className="rp-f">Autonom by Nico Carra · {publishedAt ? `Publicado el ${longDate(publishedAt.slice(0, 10))}` : 'Vista previa'}</footer>
     </article>
   );
 }

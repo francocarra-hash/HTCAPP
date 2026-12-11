@@ -51,7 +51,7 @@ export default function ReportView({ decisionId, onBack }: { decisionId: string;
             </Card>
           ))}
           <p className="pb-6 text-center text-xs text-slate-400">
-            HTC — {lang === 'es' ? 'Reporte generado desde el Canonical; lenguaje simplificado para el cliente' : 'Report generated from the Canonical; simplified client language'}
+            Autonom — {lang === 'es' ? 'Reporte generado desde el Canonical; lenguaje simplificado para el cliente' : 'Report generated from the Canonical; simplified client language'}
           </p>
         </div>
       )}

@@ -114,7 +114,7 @@ export function toIcs(events: CalendarEvent[], opts: IcsOptions): string {
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//HTC//Agenda//ES',
+    'PRODID:-//Autonom//Agenda//ES',
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
     `X-WR-CALNAME:${esc(opts.name)}`,

@@ -33,7 +33,7 @@ export async function buildBackup(repo: TrainingRepository) {
   const byId = new Map(students.map((x) => [x.id, x]));
   const quality = (await Promise.all(students.map((x) => repo.listQuality(x.id)))).flat();
   return {
-    app: 'HTC', format: 1, exported_at: new Date().toISOString(),
+    app: 'Autonom', format: 1, exported_at: new Date().toISOString(),
     students, sessions: sessions.map((x) => ({ ...x, routine: routineOf(x, byId) })),
     completions, attendance, payments, charges, reports, executions, responses, quality, exercises, changes,
   };
@@ -72,7 +72,7 @@ export function routineToText(r: Routine): string {
 /** Las rutinas de cada alumno, de la más nueva a la más vieja, para leerlas sin la app. */
 export function readableBackup(b: Backup): string {
   const names = new Map(b.students.map((s) => [s.id, s.name]));
-  const out = ['HTC · Rutinas de todos los alumnos', `Copia del ${longDate(localNow(new Date(b.exported_at)).date)}`, ''];
+  const out = ['Autonom · Rutinas de todos los alumnos', `Copia del ${longDate(localNow(new Date(b.exported_at)).date)}`, ''];
   for (const st of [...b.students].sort((x, y) => x.name.localeCompare(y.name, 'es'))) {
     const mine = b.sessions.filter((x) => x.participant_ids.includes(st.id)).sort((x, y) => y.date.localeCompare(x.date));
     out.push('='.repeat(48), st.name.toUpperCase(), `${mine.length} ${mine.length === 1 ? 'sesión' : 'sesiones'}`, '='.repeat(48), '');
@@ -123,7 +123,7 @@ type Send = (cfg: MailConfig, msg: { subject: string; text: string; attachments:
 
 const smtpSend: Send = async (cfg, msg) => {
   const t = nodemailer.createTransport({ host: cfg.host, port: cfg.port, secure: cfg.port === 465, auth: { user: cfg.user, pass: cfg.pass } });
-  await t.sendMail({ from: `HTC · Copia de seguridad <${cfg.user}>`, to: cfg.to, ...msg });
+  await t.sendMail({ from: `Autonom · Copia de seguridad <${cfg.user}>`, to: cfg.to, ...msg });
 };
 
 /** Arma la copia y la manda por mail. Guarda cómo salió para mostrarlo en la app. */
@@ -133,20 +133,20 @@ export async function sendBackup(repo: TrainingRepository, cfg: MailConfig, send
     const b = await buildBackup(repo);
     const sessions = b.sessions.length;
     await send(cfg, {
-      subject: `HTC · Copia de seguridad del ${now.date.split('-').reverse().join('/')}`,
+      subject: `Autonom · Copia de seguridad del ${now.date.split('-').reverse().join('/')}`,
       text: [
-        'Copia automática de todos los datos de la app de HTC.',
+        'Copia automática de todos los datos de la app de Autonom.',
         '',
         `Alumnos: ${b.students.length} · Sesiones: ${sessions} · Asistencias: ${b.attendance.length} · Pagos: ${b.payments.length}`,
         '',
-        '- htc-copia-….json.gz: todos los datos. Es la que sirve para recuperar todo. No hace falta abrirla.',
-        '- htc-rutinas-….txt: las rutinas de cada alumno, para leerlas sin la app.',
+        '- autonom-copia-….json.gz: todos los datos. Es la que sirve para recuperar todo. No hace falta abrirla.',
+        '- autonom-rutinas-….txt: las rutinas de cada alumno, para leerlas sin la app.',
         '',
         'Este mail llega solo todos los viernes. Guardalo: no hace falta hacer nada más.',
       ].join('\n'),
       attachments: [
-        { filename: `htc-copia-${now.date}.json.gz`, content: gzipSync(JSON.stringify(b)) },
-        { filename: `htc-rutinas-${now.date}.txt`, content: Buffer.from(readableBackup(b), 'utf8') },
+        { filename: `autonom-copia-${now.date}.json.gz`, content: gzipSync(JSON.stringify(b)) },
+        { filename: `autonom-rutinas-${now.date}.txt`, content: Buffer.from(readableBackup(b), 'utf8') },
       ],
     });
     const st: AutoStatus = { at: new Date().toISOString(), ok: true, error: null, week: weekOf(now.date) };

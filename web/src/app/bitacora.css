@@ -19,13 +19,15 @@
   /* Sólo para la rutina escrita como texto: es la notación del profe. */
   --f-mono: 'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace;
   --nav-bg: #23272B; --nav-ink: #8E928E; --nav-on: #F2F0EA;
+  /* El logo: gris tinta de la marca sobre claro, papel sobre oscuro. */
+  --logo: #353534;
   --ease: cubic-bezier(.22, 1, .36, 1); --spring: cubic-bezier(.34, 1.56, .64, 1);
   --t1: .16s; --t2: .28s; --t3: .45s;
   --nav-h: 62px; --r: 16px;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --nav-bg: #0E1012; --nav-ink: #8E928E; --nav-on: #ECE8E0;
+    --nav-bg: #0E1012; --nav-ink: #8E928E; --nav-on: #ECE8E0; --logo: #F7F5F0;
     --bg: #16181A; --surface: #1E2124; --raised: #2A2E31; --thumb: #3A3F43; --ink: #ECE8E0; --ink-2: #C9C4BA;
     --muted: #9A9D99; --line: #2F3337;
     --accent: #9DB8A0; --accent-ink: #14181A; --accent-soft: #263129; --good: #9DB8A0; --good-fill: #86A68B;
@@ -34,7 +36,7 @@
   }
 }
 :root[data-theme="dark"] {
-  --nav-bg: #0E1012; --nav-ink: #8E928E; --nav-on: #ECE8E0;
+  --nav-bg: #0E1012; --nav-ink: #8E928E; --nav-on: #ECE8E0; --logo: #F7F5F0;
   --bg: #16181A; --surface: #1E2124; --raised: #2A2E31; --thumb: #3A3F43; --ink: #ECE8E0; --ink-2: #C9C4BA;
   --muted: #9A9D99; --line: #2F3337;
   --accent: #9DB8A0; --accent-ink: #14181A; --accent-soft: #263129; --good: #9DB8A0; --good-fill: #86A68B;
@@ -278,10 +280,14 @@
   /* login */
   .bt-login { min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; }
   .bt-login .card { width: 100%; max-width: 380px; padding: 24px; }
-  .bt .brand { display: flex; align-items: center; gap: 12px; }
-  .bt .brand .mark { width: 46px; height: 46px; border-radius: 12px; background: var(--ink); color: var(--bg); display: grid; place-items: center; font-family: var(--f-display); font-stretch: 112%; font-weight: 700; font-size: 24px; }
-  .bt .brand b { display: block; font-family: var(--f-display); font-stretch: 112%; font-size: 26px; font-weight: 700; line-height: 1; }
-  .bt .brand span { font-size: 13px; color: var(--muted); }
+  .bt-login .corner { position: fixed; top: calc(14px + env(safe-area-inset-top, 0px)); right: max(16px, env(safe-area-inset-right, 0px)); }
+  .bt .brand { display: grid; justify-items: center; gap: 16px; padding-top: 6px; text-align: center; }
+  .bt .brand svg { width: 196px; height: auto; color: var(--logo); }
+  .bt .brand p { margin: 0; font-size: 14px; color: var(--muted); letter-spacing: .01em; }
+  /* Botón de día / noche y logo en el encabezado. */
+  .bt .theme-tg { color: var(--ink-2); }
+  .bt h1.brand-h { display: flex; align-items: center; height: 27px; overflow: visible; }
+  .bt h1.brand-h svg { height: 17px; width: auto; color: var(--logo); display: block; }
   .bt .spin { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid currentColor; border-right-color: transparent; animation: bt-spin .7s linear infinite; }
 
   @media (min-width: 640px) {

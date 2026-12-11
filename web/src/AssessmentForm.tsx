@@ -344,7 +344,7 @@ export default function AssessmentForm({ onDone, onCancel }: {
                     </>
                   ) : (
                     <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-700">
-                      Falta estándar HTC
+                      Falta estándar Autonom
                     </span>
                   )}
                 </div>

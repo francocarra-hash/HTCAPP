@@ -21,6 +21,7 @@ import { RecordSheet } from './Record';
 import { HistoryList, RoutineBlocks } from './RoutineView';
 import { lastRealized, NextCard, ProcessTimeline } from './StudentApp';
 import { Enter, Icon, Seg, Sheet, Skeleton, TabBar, TabDef, TopHeader, useToast } from './ui';
+import { forceTheme } from './theme';
 
 type Tab = 'hoy' | 'alumnos' | 'planificar' | 'finanzas' | 'asistencia' | 'mas' | 'ejercicios' | 'evaluaciones' | 'comunidad';
 type BarTab = 'hoy' | 'alumnos' | 'planificar' | 'comunidad' | 'mas';
@@ -49,6 +50,11 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
   const [unread, reloadUnread] = useUnread();
   const { byId, reload: reloadPeople } = usePeople();
   const [tab, setTab] = useState<Tab>('hoy');
+  // Las pantallas de evaluación sólo están diseñadas en claro.
+  useEffect(() => {
+    forceTheme(tab === 'evaluaciones' ? 'light' : null);
+    return () => forceTheme(null);
+  }, [tab]);
   const [detailTab, setDetailTab] = useState<{ key: number; tab: DetailTab }>({ key: 0, tab: 'rutina' });
   const [finData, setFinData] = useState<FinanceData | null>(null);
   const fin = useMemo(() => (finData ? makeFin(finData) : null), [finData]);
@@ -216,7 +222,7 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
                       <span className="ic">{Icon.book}</span><span><b>Ejercicios</b><small>Biblioteca con la capacidad de cada ejercicio</small></span>
                     </button>
                     <button className="menuopt" onClick={() => { setEvalCtx(null); setTab('evaluaciones'); }}>
-                      <span className="ic">{Icon.eval}</span><span><b>Evaluaciones</b><small>HTC OS v3.0: health gates, clasificación y roadmap</small></span>
+                      <span className="ic">{Icon.eval}</span><span><b>Evaluaciones</b><small>Autonom OS v3.0: health gates, clasificación y roadmap</small></span>
                     </button>
                     {authEnabled && (
                       <button className="menuopt" onClick={onLogout}>
@@ -292,13 +298,14 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
                 title={legacy ? 'Modelo v2' : 'Evaluaciones'}
                 sub={
                   <>
-                    <span>{legacy ? 'Histórico, sólo consulta' : 'HTC OS v3.0 · Health Gates → Clasificación → Movement → Roadmap'}</span>
+                    <span>{legacy ? 'Histórico, sólo consulta' : 'Autonom OS v3.0 · Health Gates → Clasificación → Movement → Roadmap'}</span>
                     <button className="btn ghost" style={{ minHeight: 24, padding: 0, fontSize: 13 }} onClick={() => setLegacy(!legacy)}>
                       {legacy ? 'Volver a OS v3.0' : 'Ver modelo v2 (histórico)'}
                     </button>
                   </>
                 }
                 right={right}
+                noTheme
               />
             </div>
           </div>
@@ -880,7 +887,7 @@ function DataTab({ profile, toast, onEvaluate, onOpenAssessment, onSaved, onDele
       <ProcessEditor student={s} toast={toast} onSaved={onSaved} />
 
       <section className="card">
-        <h2>Evaluaciones HTC</h2>
+        <h2>Evaluaciones Autonom</h2>
         <div className="hint">Evaluaciones del sistema OS v3.0 guardadas en este perfil.</div>
         {!assessments ? <div className="skel"><i style={{ height: 52 }} /></div> : (
           <>

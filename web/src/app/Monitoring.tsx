@@ -382,8 +382,8 @@ function AssessmentsView({ ids, onOpen }: { ids: string[]; onOpen: (id: string) 
   }, [ids]);
   return (
     <section className="card">
-      <h2>Evaluaciones HTC</h2>
-      <p className="hint">Las clasificaciones formales salen sólo de las Evaluaciones HTC. El progreso de los ejercicios no las cambia: para actualizarlas hace falta una reevaluación.</p>
+      <h2>Evaluaciones Autonom</h2>
+      <p className="hint">Las clasificaciones formales salen sólo de las Evaluaciones Autonom. El progreso de los ejercicios no las cambia: para actualizarlas hace falta una reevaluación.</p>
       {!list ? <Skeleton /> : list.length ? (
         <div className="rows">
           {[...list].sort((a, b) => b.timestamp.localeCompare(a.timestamp)).map((a) => (

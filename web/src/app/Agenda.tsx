@@ -358,7 +358,7 @@ export function CalendarSheet({ onClose, toast }: { onClose: () => void; toast: 
   return (
     <Sheet title="Las clases en tu calendario" onClose={onClose}>
       <p className="hint" style={{ margin: 0 }}>
-        Sumá la agenda de HTC al calendario de tu iPhone o tu Mac: vas a ver las clases de todos los alumnos con su día y hora, y se actualiza sola cuando cambiás algo en la app.
+        Sumá la agenda de Autonom al calendario de tu iPhone o tu Mac: vas a ver las clases de todos los alumnos con su día y hora, y se actualiza sola cuando cambiás algo en la app.
       </p>
       {err && <p className="err">{err}</p>}
       {link && (

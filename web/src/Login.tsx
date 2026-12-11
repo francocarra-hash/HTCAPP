@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { api, ApiError, Role, setToken } from './api';
+import { BrandLogo } from './app/Brand';
+import { ThemeToggle } from './app/ui';
 
 export default function Login({ onDone }: { onDone: (role: Role) => void }) {
   const [username, setUsername] = useState('');
@@ -25,15 +27,13 @@ export default function Login({ onDone }: { onDone: (role: Role) => void }) {
 
   return (
     <div className="bt bt-login">
+      <ThemeToggle className="corner" />
       <form onSubmit={submit} className="card">
         <div className="brand">
-          <span className="mark" aria-hidden="true">H</span>
-          <div>
-            <b>HTC</b>
-            <span>Tu entrenamiento, sesión a sesión</span>
-          </div>
+          <BrandLogo />
+          <p>Tu cuerpo, en constante desarrollo</p>
         </div>
-        <div className="fields" style={{ marginTop: 22 }}>
+        <div className="fields" style={{ marginTop: 24 }}>
           <div className="field full">
             <label htmlFor="lg-user">Usuario</label>
             <input id="lg-user" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false}

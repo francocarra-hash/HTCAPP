@@ -25,7 +25,7 @@ function save(name: string, type: string, content: string) {
 /** Las rutinas de cada alumno, con el formato de siempre, para leerlas sin la app. */
 function readable(d: BackupData): string {
   const names = new Map(d.students.map((s) => [s.id, s.name]));
-  const out = [`HTC · Rutinas de todos los alumnos`, `Copia del ${longDate(d.exported_at.slice(0, 10))}`, ''];
+  const out = [`Autonom · Rutinas de todos los alumnos`, `Copia del ${longDate(d.exported_at.slice(0, 10))}`, ''];
   for (const st of [...d.students].sort((a, b) => a.name.localeCompare(b.name, 'es'))) {
     const mine = d.sessions.filter((x) => x.participant_ids.includes(st.id)).sort((a, b) => b.date.localeCompare(a.date));
     out.push('='.repeat(48), st.name.toUpperCase(), `${mine.length} ${mine.length === 1 ? 'sesión' : 'sesiones'}`, '='.repeat(48), '');
@@ -61,8 +61,8 @@ export function BackupSheet({ onClose, toast }: { onClose: () => void; toast: (m
     try {
       const d = await coachApi.backup() as unknown as BackupData;
       const day = todayIso();
-      if (kind === 'json') save(`htc-copia-${day}.json`, 'application/json', JSON.stringify(d, null, 1));
-      else save(`htc-rutinas-${day}.txt`, 'text/plain;charset=utf-8', readable(d));
+      if (kind === 'json') save(`autonom-copia-${day}.json`, 'application/json', JSON.stringify(d, null, 1));
+      else save(`autonom-rutinas-${day}.txt`, 'text/plain;charset=utf-8', readable(d));
       setLast(d.exported_at);
       toast('Copia descargada. Guardala en Drive, iCloud o tu compu');
     } catch (e) { toast((e as ApiError).message); } finally { setBusy(''); }

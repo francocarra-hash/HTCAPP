@@ -250,7 +250,7 @@ export default function ResultView({
               ) : overriding ? (
                 <div className="space-y-3">
                   <p className="text-sm text-slate-600">
-                    HTC recomienda; vos decidís. Todo override queda registrado para el aprendizaje del sistema.
+                    Autonom recomienda; vos decidís. Todo override queda registrado para el aprendizaje del sistema.
                   </p>
                   <div>
                     <label className={LABEL}>Categoría</label>

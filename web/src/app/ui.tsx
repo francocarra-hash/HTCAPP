@@ -1,5 +1,7 @@
 import { InputHTMLAttributes, ReactNode, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { BrandWord } from './Brand';
+import { toggleTheme, useTheme } from './theme';
 import { dmy, fmtValue, monthLong, monthShort, shortDate, Unit } from './data';
 
 // ── íconos (trazo 1.8, mismos que la bitácora) ──────────────────────────────
@@ -52,6 +54,8 @@ export const Icon = {
   send: svg(<><path d="M4 12l16-7-6.5 15-2.3-6.2z" /><path d="M11.2 13.8L20 5" /></>),
   chat: svg(<><path d="M5 5h14a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 17h-7l-4.5 3.5V17H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 5z" /><path d="M8 10h8M8 13h5" /></>),
   info: svg(<><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5M12 8h.01" /></>),
+  sun: svg(<><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.5 1.5M17.2 17.2l1.5 1.5M5.3 18.7l1.5-1.5M17.2 6.8l1.5-1.5" /></>),
+  moon: svg(<path d="M20 14.2A8.2 8.2 0 0 1 9.8 4a8.2 8.2 0 1 0 10.2 10.2z" />),
   star: svg(<path d="M12 3.5l2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9 6.7 19.6l1-5.8-4.2-4.1 5.9-.9z" />),
 };
 
@@ -66,10 +70,26 @@ export function CapTag({ id, label, lg, muted }: { id: string; label: string; lg
 
 // ── estructura ──────────────────────────────────────────────────────────────
 
-export function TopHeader({ title, sub, onBack, right, below }: {
+/** Botón de día / noche: cambia los colores de toda la app y queda guardado en este dispositivo. */
+export function ThemeToggle({ className = '' }: { className?: string }) {
+  const dark = useTheme() === 'dark';
+  return (
+    <button type="button" className={`avatar theme-tg ${className}`} onClick={toggleTheme}
+      aria-label={dark ? 'Pasar a modo día (colores claros)' : 'Pasar a modo noche (colores oscuros)'}
+      title={dark ? 'Modo día' : 'Modo noche'}>
+      {dark ? Icon.sun : Icon.moon}
+    </button>
+  );
+}
+
+export function TopHeader({ title, sub, onBack, right, below, brand, noTheme }: {
   title: string; sub?: ReactNode; onBack?: () => void; right?: ReactNode;
   /** Va dentro del header sticky (ej. barra de progreso de la rutina). */
   below?: ReactNode;
+  /** Muestra el logo (la palabra AUTONOM) en lugar del título escrito. */
+  brand?: boolean;
+  /** Pantallas que sólo existen en claro: sin botón de día / noche. */
+  noTheme?: boolean;
 }) {
   const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
@@ -83,9 +103,9 @@ export function TopHeader({ title, sub, onBack, right, below }: {
       <div className="top-row">
         <div className="top-left">
           {onBack && <button className="back" onClick={onBack} aria-label="Volver">{Icon.back}</button>}
-          <h1>{title}</h1>
+          {brand ? <h1 className="brand-h" aria-label={title}><BrandWord /></h1> : <h1>{title}</h1>}
         </div>
-        <div className="top-right">{right}</div>
+        <div className="top-right">{!noTheme && <ThemeToggle />}{right}</div>
       </div>
       {sub && <div className="sub">{sub}</div>}
       {below}

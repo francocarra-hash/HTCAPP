@@ -58,7 +58,7 @@ describe('clases del calendario', () => {
 
 describe('formato iCalendar', () => {
   const now = new Date('2026-11-17T12:00:00Z');
-  const ics = (events: Parameters<typeof toIcs>[0], minutes = 60) => toIcs(events, { name: 'HTC · Clases', tz: TZ, minutes, now });
+  const ics = (events: Parameters<typeof toIcs>[0], minutes = 60) => toIcs(events, { name: 'Autonom · Clases', tz: TZ, minutes, now });
 
   test('la hora local se pasa a UTC y la clase dura lo configurado', () => {
     expect(zonedToUtc('2026-11-16', '18:00', TZ).toISOString()).toBe('2026-11-16T21:00:00.000Z');

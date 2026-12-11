@@ -3,6 +3,7 @@ import { api, clearToken, Role, setUnauthorizedHandler } from './api';
 import Login from './Login';
 import CoachApp from './app/CoachApp';
 import StudentApp from './app/StudentApp';
+import { setRoleDefault } from './app/theme';
 
 type State =
   | { kind: 'loading' }
@@ -25,11 +26,10 @@ export default function App() {
     bootstrap();
   }, [bootstrap]);
 
-  // El panel del profe es claro (las pantallas de evaluación están diseñadas así);
-  // el alumno sigue el tema del teléfono.
+  // Mientras no elijan con el botón de día/noche: el panel del profe arranca claro
+  // y el alumno (y la entrada) siguen el tema del teléfono.
   useEffect(() => {
-    if (state.kind === 'coach') document.documentElement.dataset.theme = 'light';
-    else delete document.documentElement.dataset.theme;
+    setRoleDefault(state.kind === 'coach' ? 'light' : null);
   }, [state.kind]);
 
   const logout = () => {
