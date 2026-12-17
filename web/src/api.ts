@@ -44,7 +44,7 @@ export const api = {
       body: JSON.stringify({ username, password }),
     }),
   session: () =>
-    req<{ role: Role; auth_enabled: boolean; student?: { id: string; name: string } }>('/session'),
+    req<{ role: Role; auth_enabled: boolean; student?: { id: string; name: string }; token?: string | null }>('/session'),
   tests: () => req<{ tests: CanonicalTest[] }>('/canonical/tests'),
   version: () => req<{ canonical_version: string; auth_enabled: boolean }>('/canonical/version'),
   clients: () => req<{ clients: ClientSummary[] }>('/clients'),

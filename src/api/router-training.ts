@@ -10,7 +10,7 @@ import { Request, Response, Router } from 'express';
 import { z, ZodError } from 'zod';
 import {
   authEnabled, authMiddleware, bearer, checkPassword, clearLoginFailures, coachUsername, generatePassword,
-  hashPassword, issueStudentToken, issueToken, loginBlocked, readToken, recordLoginFailure, studentMiddleware,
+  hashPassword, issueStudentToken, issueToken, loginBlocked, readToken, recordLoginFailure, renewToken, studentMiddleware,
   verifyPassword,
 } from './auth';
 import { CAPACITIES, CapacityId, isCapacity, suggestCapacity } from '../training/capacities';
@@ -70,7 +70,7 @@ const StudentPatchInput = StudentInput.omit({ password: true }).partial().extend
 });
 export const QUALITY_ASPECTS = ['organizacion', 'transferencia', 'sensibilidad', 'control', 'respiracion', 'rom'] as const;
 const QualityInput = z.object({
-  exercise_name: z.string().trim().min(1).max(140),
+  exercise_name: z.string().trim().min(1).max(600),
   day: DATE,
   score: z.number().int().min(1).max(5),
   aspects: z.array(z.enum(QUALITY_ASPECTS)).max(6).default([]),
@@ -394,11 +394,11 @@ export function createAuthRouter(repo: TrainingRepository): Router {
         fail(res, 401, 'UNAUTHORIZED', 'El alumno ya no existe.');
         return;
       }
-      res.json({ role: 'student', auth_enabled: authEnabled(), student: { id: s.id, name: s.name } });
+      res.json({ role: 'student', auth_enabled: authEnabled(), student: { id: s.id, name: s.name }, token: renewToken(p) });
       return;
     }
     if (p?.sub === 'coach' || !authEnabled()) {
-      res.json({ role: 'coach', auth_enabled: authEnabled(), coach_user: coachUsername() });
+      res.json({ role: 'coach', auth_enabled: authEnabled(), coach_user: coachUsername(), token: p ? renewToken(p) : null });
       return;
     }
     fail(res, 401, 'UNAUTHORIZED', 'Login required.');

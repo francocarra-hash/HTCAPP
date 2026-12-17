@@ -6,7 +6,7 @@ import {
 } from './data';
 import {
   ESTADO_LABEL, Fin, MARKS, MOD_LABEL, money, monthName, shiftYM, StudentReport, urgente, weekOf, ym,
-  fmtLong, PayState,
+  fmtLong, PackageView, PayState,
 } from './billing';
 import { DateInput, Enter, Icon, Seg, Sheet, Skeleton, TopHeader } from './ui';
 import { Avatar } from './social';
@@ -416,7 +416,7 @@ export function FinanzasView({ fin, right, onOpen, reload, toast, onBack }: { fi
         )}
       </Enter>
       {paying && <PaymentSheet fin={fin} studentId={paying === 'new' ? null : paying} onClose={() => setPaying(null)}
-        onSaved={() => { setPaying(null); reload(); toast('Pago registrado'); }} onChanged={reload} toast={toast} />}
+        onSaved={(msg) => { setPaying(null); reload(); toast(msg ?? 'Pago registrado'); }} onChanged={reload} toast={toast} />}
       {reminding && <ReminderSheet fin={fin} studentId={reminding} onClose={() => setReminding(null)} toast={toast} />}
     </>
   );
@@ -624,6 +624,8 @@ function Reportes({ fin, rango, setRango, onOpen }: { fin: Fin; rango: string; s
 // ── hojas ───────────────────────────────────────────────────────────────────
 
 /** Fecha y hora de registro (cuándo se cargó el pago en la plataforma). */
+/** "17/12": día y mes, corto, para los casilleros del paquete. */
+const diaMes = (f: string): string => `${Number(f.slice(8, 10))}/${Number(f.slice(5, 7))}`;
 const registrado = (at: string): string => {
   const d = new Date(at);
   return `${shortDate(localDateOf(d))} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -634,118 +636,184 @@ const registrado = (at: string): string => {
  * abonado y el saldo de ese período. Nunca crea ni cambia clases. Crear un
  * período nuevo es aparte (botón "Crear período nuevo").
  */
+/**
+ * Registrar un pago en un solo paso. La app propone qué se está pagando: el período pendiente más viejo o,
+ * si no hay ninguno, el que sigue (se crea junto con el pago). Se guarda igual que siempre: el período con sus
+ * clases y, aparte, el pago asignado a ese período. Un pago nunca cambia las clases de un período ya cargado.
+ */
 export function PaymentSheet({ fin, studentId, chargeId, onClose, onSaved, onChanged, toast }: {
-  fin: Fin; studentId: string | null; chargeId?: string | null; onClose: () => void; onSaved: () => void; onChanged: () => void; toast: Toast;
+  fin: Fin; studentId: string | null; chargeId?: string | null; onClose: () => void; onSaved: (msg?: string) => void; onChanged: () => void; toast: Toast;
 }) {
   const options = fin.students.filter((s) => fin.estado(s).estado !== 'baja' || s.id === studentId).sort((a, b) => a.name.localeCompare(b.name));
-  const [sid, setSid] = useState(studentId ?? options[0]?.id ?? '');
+  const [sid, setSid] = useState(studentId ?? '');
   const s = fin.students.find((x) => x.id === sid);
-  // Período recién creado, mientras se recargan los datos.
-  const [nuevo, setNuevo] = useState<Charge | null>(null);
-  const cargos = s ? [...fin.cargosDe(s.id), ...(nuevo && nuevo.student_id === s.id && !fin.cargo(nuevo.id) ? [nuevo] : [])] : [];
+  return (
+    <Sheet title={studentId && s ? `Registrar pago · ${firstName(s.name)}` : 'Registrar pago'} onClose={onClose}>
+      {!studentId && (
+        <div className="fields" style={{ marginTop: 0 }}>
+          <div className="field full">
+            <label htmlFor="pg-al">Alumno</label>
+            <select id="pg-al" value={sid} onChange={(e) => setSid(e.target.value)}>
+              <option value="">Elegí el alumno…</option>
+              {options.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+            </select>
+          </div>
+        </div>
+      )}
+      {s && <PaymentForm key={s.id} fin={fin} s={s} chargeId={chargeId ?? null} top={studentId ? 0 : 12} onSaved={onSaved} onChanged={onChanged} toast={toast} />}
+    </Sheet>
+  );
+}
+
+function PaymentForm({ fin, s, chargeId, top, onSaved, onChanged, toast }: {
+  fin: Fin; s: FinanceStudent; chargeId: string | null; top: number; onSaved: (msg?: string) => void; onChanged: () => void; toast: Toast;
+}) {
+  // La propuesta se calcula una vez, al abrir: no cambia sola mientras se está cargando el pago.
+  const [sug] = useState(() => fin.sugerirPeriodo(s));
+  // Período que se creó en un intento anterior (si después falló el pago): no se crea dos veces.
+  const [creado, setCreado] = useState<Charge | null>(null);
+  const cargos = [...fin.cargosDe(s.id), ...(creado && !fin.cargo(creado.id) ? [creado] : [])];
   const pend = cargos.filter((c) => fin.saldoDe(c) > 0);
-  const otros = cargos.filter((c) => fin.saldoDe(c) <= 0).reverse();
-  const sugerido = pend[0] ?? null;
-  const [cid, setCid] = useState('');
+  const pagados = cargos.filter((c) => fin.saldoDe(c) <= 0).reverse();
+  /** Qué se paga: el id de un período ya cargado, o 'new' = el período que sigue. */
+  const [what, setWhat] = useState(() => (chargeId && fin.cargo(chargeId)?.student_id === s.id ? chargeId : fin.pendientes(s)[0]?.id ?? 'new'));
+  const [open, setOpen] = useState(false);
+  const [inicio, setInicio] = useState(sug.kind === 'mes' ? sug.starts_on.slice(0, 7) : sug.starts_on);
+  const [ses, setSes] = useState(sug.sessions != null ? String(sug.sessions) : '');
+  const [imp, setImp] = useState(sug.amount ? String(sug.amount) : '');
   const [fecha, setFecha] = useState(fin.today);
-  const [monto, setMonto] = useState('');
+  const [montoT, setMontoT] = useState<string | null>(null);
   const [nota, setNota] = useState('');
-  const [creating, setCreating] = useState(false);
+  const [conNota, setConNota] = useState(false);
   const [progPend, setProgPend] = useState(true);
   const [busy, setBusy] = useState(false);
-  const m = s ? fin.modo(s) : 'clases';
-  useEffect(() => {
-    if (!s) return;
-    const pre = chargeId && fin.cargo(chargeId)?.student_id === s.id ? chargeId : fin.pendientes(s)[0]?.id ?? '';
-    setCid(pre);
-    setCreating(!fin.cargosDe(s.id).length);
-  }, [sid]); // eslint-disable-line react-hooks/exhaustive-deps
-  const c = cargos.find((x) => x.id === cid) ?? null;
-  useEffect(() => {
-    if (c) setMonto(fin.saldoDe(c) > 0 ? String(fin.saldoDe(c)) : '');
-  }, [cid]); // eslint-disable-line react-hooks/exhaustive-deps
-  const mon = s ? fin.moneda(s) : 'USD';
+  const [err, setErr] = useState('');
+
+  const m = fin.modo(s);
+  const mon = fin.moneda(s);
+  const sym = mon === 'ARS' ? '$' : 'US$';
+  const startsOn = sug.kind === 'mes' ? `${inicio}-01` : inicio;
+  const elegido = what === 'new' ? null : cargos.find((x) => x.id === what) ?? null;
+  // Si el período "nuevo" ya está cargado (mismo mes, o paquete que arranca ese día), el pago va a ese: no se duplica.
+  const dup = what === 'new' && inicio ? fin.periodoExistente(s, sug.kind, startsOn) : null;
+  const c = elegido ?? dup;
+  const crea = !c;
   const saldo = c ? fin.saldoDe(c) : 0;
+  const propuesto = c ? Math.max(0, saldo) : Number(imp) || 0;
+  // Sin honorarios cargados: el importe del período nuevo es lo que se recibe.
+  const importe = imp === '' ? Number(montoT) || 0 : Number(imp);
+  // El monto sigue a lo que se está pagando hasta que se escribe otro a mano.
+  const monto = montoT ?? (propuesto > 0 ? String(propuesto) : '');
   const n = Number(monto) || 0;
+  const nuevoOk = Boolean(inicio) && importe >= 0 && (sug.kind !== 'paquete' || Number(ses) >= 1);
+  const sd = fin.saldo(s);
+  const nuevoTxt = sug.kind === 'paquete' ? `Paquete nuevo de ${ses || '—'} clases`
+    : sug.kind === 'mes' ? `Mes de ${inicio ? `${monthName(inicio)} ${inicio.slice(0, 4)}` : '—'}` : 'Programación nueva';
+  const limite = Math.max(2, fin.clasesSem(s) + 1);
 
   const save = async () => {
-    if (!s || !c) return;
-    setBusy(true);
+    setBusy(true); setErr('');
     try {
-      await coachApi.addPayment({ student_id: s.id, charge_id: c.id, paid_on: fecha, amount: n, note: nota.trim() || null });
       const b = fin.billing(s);
+      let ch = c;
+      let msg = 'Pago registrado';
+      if (!ch) {
+        if (sug.kind === 'paquete' && !b.cuenta_desde) await coachApi.updateStudent(s.id, { billing: { ...b, cuenta_desde: startsOn, saldo_inicial: 0 } });
+        const r = await coachApi.addCharge({
+          student_id: s.id, kind: sug.kind, starts_on: startsOn, sessions: sug.kind === 'paquete' ? Number(ses) : null, amount: importe, note: null,
+        });
+        ch = r.charge;
+        // Si el pago fallara ahora, el período queda cargado y pendiente: al reintentar se paga ese.
+        setCreado(ch); setWhat(ch.id); onChanged();
+        msg = `Pago registrado · ${nuevoTxt.charAt(0).toLowerCase()}${nuevoTxt.slice(1)}`;
+      }
+      await coachApi.addPayment({ student_id: s.id, charge_id: ch.id, paid_on: fecha, amount: n, note: nota.trim() || null });
       if (m === 'prog' && progPend !== b.prog_pendiente) await coachApi.updateStudent(s.id, { billing: { ...b, prog_pendiente: progPend } });
-      onSaved();
-    } catch (e) { toast((e as ApiError).message); } finally { setBusy(false); }
+      onSaved(msg);
+    } catch (e) { setErr((e as ApiError).message || 'No se pudo guardar. Probá de nuevo.'); toast('No se pudo guardar el pago'); } finally { setBusy(false); }
   };
 
   const opt = (x: Charge) => {
     const sx = fin.saldoDe(x);
-    return `${cap(fin.cargoMes(x))} · ${fin.cargoTxt(x)} · ${money(x.amount, mon)} · ${sx > 0 ? `saldo ${money(sx, mon)}` : sx < 0 ? 'pagado de más' : 'pagado'}`;
+    return `${fin.cargoTxt(x)} · ${sx > 0 ? `falta ${money(sx, mon)}` : sx < 0 ? 'pagado de más' : 'pagado'}`;
   };
 
   return (
-    <Sheet title="Registrar pago" onClose={onClose}>
-      <div className="fields" style={{ marginTop: 0 }}>
-        <div className="field full">
-          <label htmlFor="pg-al">Alumno</label>
-          <select id="pg-al" value={sid} onChange={(e) => { setSid(e.target.value); setNuevo(null); }}>
-            {options.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-          </select>
+    <>
+      <div className="paywhat" style={{ marginTop: top }}>
+        <div className="pw-h">
+          <span className="label">Qué se paga</span>
+          <button className="linkbtn" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Listo' : 'Cambiar'}</button>
         </div>
-        <div className="field full">
-          <label htmlFor="pg-per">Período que se paga</label>
-          <select id="pg-per" value={cid} onChange={(e) => setCid(e.target.value)} disabled={!cargos.length}>
-            <option value="">{cargos.length ? 'Elegí el período…' : 'No tiene períodos: crealo abajo'}</option>
-            {pend.length > 0 && <optgroup label="Pendientes de pago">{pend.map((x) => <option key={x.id} value={x.id}>{opt(x)}</option>)}</optgroup>}
-            {otros.length > 0 && <optgroup label="Ya pagados (pagos de períodos anteriores)">{otros.map((x) => <option key={x.id} value={x.id}>{opt(x)}</option>)}</optgroup>}
-          </select>
-        </div>
+        <b>{c ? fin.cargoTxt(c) : nuevoTxt}</b>
+        {c ? (
+          <small>
+            Importe {money(c.amount, mon)}
+            {fin.pagadoDe(c) > 0 ? ` · ya pagó ${money(fin.pagadoDe(c), mon)}` : ''}
+            {saldo > 0 ? ` · falta ${money(saldo, mon)}` : saldo < 0 ? ` · pagado de más ${money(-saldo, mon)}` : ' · ya está pagado'}
+            {c.kind === 'paquete' ? `. Las clases de este paquete ya están contadas: el pago no suma clases.` : ''}
+          </small>
+        ) : sug.kind === 'paquete' ? (
+          <small>
+            {inicio ? `Primera clase: ${fmtLong(inicio)}` : 'Falta la fecha de la primera clase'}{importe > 0 ? ` · ${money(importe, mon)}` : ''}.
+            {sd
+              ? ` Hoy ${sd.restan > 0 ? `le ${sd.restan === 1 ? 'queda 1 clase' : `quedan ${sd.restan} clases`}` : sd.restan === 0 ? 'no le quedan clases' : `debe ${-sd.restan} ${sd.restan === -1 ? 'clase' : 'clases'}`}; con este paquete pasa a tener ${sd.restan + (Number(ses) || 0)}.`
+              : ' Desde esa fecha empieza la cuenta de sus clases.'}
+          </small>
+        ) : (
+          <small>{sug.kind === 'mes' ? 'Se paga después de la primera clase del mes' : inicio ? `Del ${fmtLong(inicio)}` : ''}{importe > 0 ? ` · ${money(importe, mon)}` : ''}.</small>
+        )}
+        {crea && imp === '' && <small>No tiene honorarios cargados: poné el monto que te pagó{sug.kind === 'paquete' ? ' y revisá en «Cambiar» cuántas clases incluye' : ''}.</small>}
+        {dup && !elegido && <small>Ese período ya estaba cargado: el pago va ahí, no se crea otro.</small>}
+        {crea && sug.kind === 'paquete' && sd && sd.restan >= limite && (
+          <small className="pw-warn">Ojo: todavía le quedan {sd.restan} clases. Si es un pago adelantado, seguí. Si es de un paquete ya cargado, tocá «Cambiar» y elegilo.</small>
+        )}
       </div>
-      {c && (
-        <div className="phase" style={{ marginTop: 10 }}>
-          <span className="ph-tag">{c.id === sugerido?.id ? 'Sugerido' : 'Elegido'}</span>
-          <div>
-            <b>{cap(fin.cargoMes(c))}</b> · {fin.cargoTxt(c)}
-            <br />Importe {money(c.amount, mon)} · pagado {money(fin.pagadoDe(c), mon)} · {saldo > 0 ? <>saldo <b>{money(saldo, mon)}</b></> : saldo < 0 ? `pagado de más ${money(-saldo, mon)}` : 'sin saldo'}
-            {c.id === sugerido?.id && pend.length > 1 && <><br /><small>Es el período pendiente más antiguo. Tiene {pend.length - 1} más pendiente{pend.length > 2 ? 's' : ''}.</small></>}
+
+      {open && (
+        <div className="fields">
+          <div className="field full">
+            <label htmlFor="pg-per">Este pago es de</label>
+            <select id="pg-per" value={what} onChange={(e) => setWhat(e.target.value)}>
+              <option value="new">{pend.length ? 'Otro: ' : ''}{nuevoTxt}{pend.length ? '' : ' (lo que sigue)'}</option>
+              {pend.length > 0 && <optgroup label="Pendientes de pago">{pend.map((x) => <option key={x.id} value={x.id}>{opt(x)}</option>)}</optgroup>}
+              {pagados.length > 0 && <optgroup label="Ya pagados">{pagados.map((x) => <option key={x.id} value={x.id}>{opt(x)}</option>)}</optgroup>}
+            </select>
           </div>
+          {what === 'new' && (
+            <>
+              {sug.kind === 'mes'
+                ? <div className="field"><label htmlFor="np-i">Mes</label><DateInput id="np-i" type="month" value={inicio} onChange={(e) => setInicio(e.target.value)} /></div>
+                : <div className="field"><label htmlFor="np-i">{sug.kind === 'paquete' ? 'Primera clase del paquete' : 'Fecha de la programación'}</label><DateInput id="np-i" value={inicio} onChange={(e) => setInicio(e.target.value)} /></div>}
+              {sug.kind === 'paquete' && <div className="field"><label htmlFor="np-s">Clases incluidas</label><input id="np-s" type="number" inputMode="numeric" min={1} value={ses} onChange={(e) => setSes(e.target.value)} /></div>}
+              <div className="field"><label htmlFor="np-a">Importe del {sug.kind === 'paquete' ? 'paquete' : sug.kind === 'mes' ? 'mes' : 'período'} ({sym})</label><input id="np-a" type="number" inputMode="decimal" min={0} step="any" value={imp} onChange={(e) => setImp(e.target.value)} /></div>
+            </>
+          )}
         </div>
       )}
-      {s && !creating && (
-        <>
-          {!pend.length && <p className="hint" style={{ margin: '8px 0 0' }}>No tiene períodos pendientes de pago. Si empezó uno nuevo, crealo primero; si es el pago de un período anterior, elegilo en la lista.</p>}
-          <div className="actions" style={{ marginTop: 8 }}><button className="btn sm" onClick={() => setCreating(true)}>{Icon.plus} Crear período nuevo</button></div>
-        </>
+
+      <div className="fields">
+        <div className="field"><label htmlFor="pg-m">Monto recibido ({sym})</label><input id="pg-m" type="number" inputMode="decimal" min={0} step="any" value={monto} onChange={(e) => setMontoT(e.target.value)} /></div>
+        <div className="field"><label htmlFor="pg-f">Fecha del pago</label><DateInput id="pg-f" value={fecha} onChange={(e) => setFecha(e.target.value)} /></div>
+        {m === 'prog' && (
+          <label className="field full checkline"><input type="checkbox" checked={progPend} onChange={(e) => setProgPend(e.target.checked)} /> Falta mandarle la programación nueva</label>
+        )}
+        {conNota
+          ? <div className="field full"><label htmlFor="pg-n">Nota</label><input id="pg-n" autoFocus value={nota} maxLength={300} onChange={(e) => setNota(e.target.value)} placeholder="Transferencia, efectivo…" /></div>
+          : <div className="field full"><button className="linkbtn" onClick={() => setConNota(true)}>Agregar una nota</button></div>}
+      </div>
+      {(fecha > fin.today || (n > 0 && propuesto > 0 && n !== propuesto)) && (
+        <p className="hint" style={{ margin: 0 }}>
+          {fecha > fin.today ? 'Ojo: la fecha del pago es posterior a hoy. ' : ''}
+          {n > 0 && propuesto > 0 && n < propuesto ? `Pago parcial: queda un saldo de ${money(propuesto - n, mon)}. ` : ''}
+          {n > 0 && propuesto > 0 && n > propuesto ? `Queda pagado de más ${money(n - propuesto, mon)}. ` : ''}
+        </p>
       )}
-      {s && creating && (
-        <PeriodForm fin={fin} s={s} toast={toast}
-          onCancel={cargos.length ? () => setCreating(false) : undefined}
-          onDone={(ch, created) => { setNuevo(ch); setCid(ch.id); setCreating(false); if (created) { toast('Período creado'); onChanged(); } }} />
-      )}
-      {c && (
-        <>
-          <div className="fields">
-            <div className="field"><label htmlFor="pg-f">Fecha en que recibiste el pago</label><DateInput id="pg-f" value={fecha} onChange={(e) => setFecha(e.target.value)} /></div>
-            <div className="field"><label htmlFor="pg-m">Monto ({mon === 'ARS' ? '$' : 'US$'})</label><input id="pg-m" type="number" inputMode="decimal" min={0} step="any" value={monto} onChange={(e) => setMonto(e.target.value)} /></div>
-            {m === 'prog' && (
-              <label className="field full checkline"><input type="checkbox" checked={progPend} onChange={(e) => setProgPend(e.target.checked)} /> Falta mandarle la programación nueva</label>
-            )}
-            <div className="field full"><label htmlFor="pg-n">Nota</label><input id="pg-n" value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Opcional (transferencia, efectivo…)" /></div>
-          </div>
-          <p className="hint" style={{ margin: 0 }}>
-            Fecha de registro: se guarda sola al registrar (hoy, {registrado(new Date().toISOString())}).
-            {fecha > fin.today ? ' Ojo: la fecha en que lo recibiste es posterior a hoy.' : ''}
-          </p>
-          <p className="hint" style={{ margin: '4px 0 0' }}>
-            {n > 0 && saldo > 0 && n < saldo ? `Pago parcial: queda un saldo de ${money(saldo - n, mon)}. ` : ''}
-            {n > 0 && n > Math.max(0, saldo) ? `Queda pagado de más ${money(n - Math.max(0, saldo), mon)}. ` : ''}
-            {c.kind === 'paquete' ? `Registrar el pago no cambia las clases del período (${c.sessions ?? '—'} incluidas).` : 'Registrar el pago no cambia el período.'}
-          </p>
-          <button className="btn primary wide" disabled={busy || !s || !fecha || !(n > 0)} onClick={save}>{busy ? 'Guardando…' : 'Guardar pago'}</button>
-        </>
-      )}
-    </Sheet>
+      {err && <p className="err" role="alert">{err}</p>}
+      <button className="btn primary wide" disabled={busy || !fecha || !(n > 0) || (crea && !nuevoOk)} onClick={save}>
+        {busy ? 'Guardando…' : `Guardar pago${n > 0 ? ` de ${money(n, mon)}` : ''}`}
+      </button>
+    </>
   );
 }
 
@@ -982,6 +1050,8 @@ export function StudentPayments({ fin, studentId, reload, toast, onAgenda }: {
   const cargos = [...fin.cargosDe(s.id)].reverse();
   const sueltos = ps.filter((p) => !fin.cargo(p.charge_id));
   const mon = fin.moneda(s);
+  const pk = est.estado === 'baja' ? null : fin.paqueteActual(s);
+  const sinCuenta = !sd && fin.modo(s) === 'clases' && b.cuota != null;
 
   if (editing) {
     return <BillingForm fin={fin} s={s} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); reload(); toast('Honorarios guardados'); }} toast={toast} />;
@@ -996,22 +1066,25 @@ export function StudentPayments({ fin, studentId, reload, toast, onAgenda }: {
           {c && <Pill c={c} />}
           {rc >= 2 && <span className="pill bad">Faltó las últimas {rc} clases</span>}
         </div>
-        <dl className="dl">
-          <dt>Modalidad</dt><dd>{MOD_LABEL[b.modalidad]}{fin.isAsinc(s) ? '' : ` · ${fin.clasesSem(s)} ${fin.clasesSem(s) === 1 ? 'clase' : 'clases'} por semana`}</dd>
-          {!fin.isAsinc(s) && <><dt>Horario</dt><dd>{horario} <button className="linkbtn" onClick={onAgenda}>Agenda</button></dd></>}
-          {prog && <><dt>Programación</dt><dd>{b.prog_pendiente ? 'Ya pagó, falta mandarle la próxima' : b.prog_enviada ? `Última el ${fmtLong(b.prog_enviada)} · próxima el ${fmtLong(prog.prox)}` : 'Sin envío registrado'}</dd></>}
-          <dt>Honorarios</dt><dd>{b.cuota != null ? <><span className="amt">{money(fin.cuotaEn(s, fin.today), fin.moneda(s))}</span> · {fin.modoTxt(s)}</> : <span className="hint">Sin cargar</span>}</dd>
-          {sd && <><dt>Paquete</dt><dd>{sd.restan > 0 ? `Le ${sd.restan === 1 ? 'queda 1 clase' : `quedan ${sd.restan} clases`}` : sd.restan === 0 ? 'Terminó el paquete' : `Debe ${-sd.restan} ${-sd.restan === 1 ? 'clase' : 'clases'}`}{c?.due && sd.restan >= 0 ? ` · paga el ${fmtLong(c.due)}` : ''}</dd></>}
-          {!sd && c?.due && <><dt>Vence</dt><dd>{fmtLong(c.due)}</dd></>}
-          <dt>Enfoque</dt><dd>{b.enfoque || '—'}</dd>
-          <dt>WhatsApp</dt><dd>{b.telefono || '—'}</dd>
-        </dl>
+        {pk
+          ? <PackageCounter fin={fin} s={s} pk={pk} due={c?.due ?? null} />
+          : (
+            <div className="pkg">
+              <div className="pkg-t">
+                <strong>{sinCuenta ? 'Todavía no se cuentan sus clases' : fin.modo(s) === 'mensual' ? 'Paga por mes' : prog ? 'Paga por programación' : 'Sin honorarios cargados'}</strong>
+                <small>
+                  {sinCuenta
+                    ? 'Cuando registres su primer pago, la app empieza a contar las clases del paquete desde ahí.'
+                    : b.cuota == null ? 'Cargá sus honorarios en «Plan y datos» para que la app lleve la cuenta.'
+                      : c ? `${c.due ? `Próximo pago: ${fmtLong(c.due)}` : c.t}${c.monto ? ` · ${money(c.monto, mon)}` : ''}` : ESTADO_LABEL[est.estado]}
+                </small>
+              </div>
+            </div>
+          )}
         <div className="actions">
-          <button className="btn primary" onClick={() => setPaying({ charge: null })}>{Icon.plus} Registrar pago</button>
-          <button className="btn" onClick={() => setNewPeriod(true)}>{Icon.plus} Nuevo período</button>
+          <button className="btn primary grow" onClick={() => setPaying({ charge: null })}>{Icon.plus} Registrar pago</button>
           {c && (urgente(c) || c.k === 'pronto') && <button className="btn" onClick={() => setReminding(true)}>Recordar pago</button>}
           {!fin.isAsinc(s) && est.estado === 'activo' && <button className="btn" onClick={onAgenda}>Cambiar una clase</button>}
-          <button className="btn" onClick={() => setEditing(true)}>{Icon.edit} Honorarios y datos</button>
         </div>
         {aviso && (
           <div className="phase warn" style={{ marginTop: 12 }}><span className="ph-tag">A confirmar</span>
@@ -1043,7 +1116,7 @@ export function StudentPayments({ fin, studentId, reload, toast, onAgenda }: {
 
       <section className="card">
         <div className="card-h"><h2>Períodos y pagos</h2><span className="mini">Cobrado {money(total, mon)}</span></div>
-        {!cargos.length && !sueltos.length && <p className="hint">Todavía no tiene períodos. Creá el período (paquete, mes o programación) y después registrás su pago.</p>}
+        {!cargos.length && !sueltos.length && <p className="hint">Todavía no tiene pagos. Tocá «Registrar pago»: la app arma el período sola.</p>}
         {cargos.map((c) => {
           const pays = fin.pagosDeCargo(c);
           const sal = fin.saldoDe(c);
@@ -1088,6 +1161,23 @@ export function StudentPayments({ fin, studentId, reload, toast, onAgenda }: {
             ))}
           </div>
         )}
+        <div className="lacts">
+          <button className="btn sm ghost" onClick={() => setNewPeriod(true)}>{Icon.plus} Cargar un período sin pago</button>
+        </div>
+      </section>
+
+      <section className="card">
+        <div className="card-h"><h2>Plan y datos</h2><button className="btn sm" onClick={() => setEditing(true)}>{Icon.edit} Cambiar</button></div>
+        <dl className="dl" style={{ marginTop: 10 }}>
+          <dt>Modalidad</dt><dd>{MOD_LABEL[b.modalidad]}{fin.isAsinc(s) ? '' : ` · ${fin.clasesSem(s)} ${fin.clasesSem(s) === 1 ? 'clase' : 'clases'} por semana`}</dd>
+          {!fin.isAsinc(s) && <><dt>Horario</dt><dd>{horario} <button className="linkbtn" onClick={onAgenda}>Agenda</button></dd></>}
+          {prog && <><dt>Programación</dt><dd>{b.prog_pendiente ? 'Ya pagó, falta mandarle la próxima' : b.prog_enviada ? `Última el ${fmtLong(b.prog_enviada)} · próxima el ${fmtLong(prog.prox)}` : 'Sin envío registrado'}</dd></>}
+          <dt>Honorarios</dt><dd>{b.cuota != null ? <><span className="amt">{money(fin.cuotaEn(s, fin.today), fin.moneda(s))}</span> · {fin.modoTxt(s)}</> : <span className="hint">Sin cargar</span>}</dd>
+          {sd && <><dt>Paquete</dt><dd>{sd.restan > 0 ? `Le ${sd.restan === 1 ? 'queda 1 clase' : `quedan ${sd.restan} clases`}` : sd.restan === 0 ? 'Terminó el paquete' : `Debe ${-sd.restan} ${-sd.restan === 1 ? 'clase' : 'clases'}`}{c?.due && sd.restan >= 0 ? ` · paga el ${fmtLong(c.due)}` : ''}</dd></>}
+          {!sd && c?.due && <><dt>Vence</dt><dd>{fmtLong(c.due)}</dd></>}
+          <dt>Enfoque</dt><dd>{b.enfoque || '—'}</dd>
+          <dt>WhatsApp</dt><dd>{b.telefono || '—'}</dd>
+        </dl>
       </section>
 
       {hc.length > 0 && (
@@ -1109,11 +1199,70 @@ export function StudentPayments({ fin, studentId, reload, toast, onAgenda }: {
         </section>
       )}
 
-      {paying && <PaymentSheet fin={fin} studentId={s.id} chargeId={paying.charge} onClose={() => setPaying(null)} onSaved={() => { setPaying(null); reload(); toast('Pago registrado'); }} onChanged={reload} toast={toast} />}
+      {paying && <PaymentSheet fin={fin} studentId={s.id} chargeId={paying.charge} onClose={() => setPaying(null)} onSaved={(msg) => { setPaying(null); reload(); toast(msg ?? 'Pago registrado'); }} onChanged={reload} toast={toast} />}
       {newPeriod && <PeriodSheet fin={fin} s={s} onClose={() => setNewPeriod(false)} onSaved={() => { setNewPeriod(false); reload(); toast('Período creado'); }} toast={toast} />}
       {editCharge && <ChargeEditSheet fin={fin} c={editCharge} onClose={() => setEditCharge(null)} onSaved={() => { setEditCharge(null); reload(); toast('Período actualizado'); }} toast={toast} />}
       {reminding && <ReminderSheet fin={fin} studentId={s.id} onClose={() => setReminding(false)} toast={toast} />}
     </>
+  );
+}
+
+/** El paquete en curso, clase por clase: cuántas van, cuántas quedan y si está pago. Sólo muestra; no guarda nada. */
+function PackageCounter({ fin, s, pk, due }: { fin: Fin; s: FinanceStudent; pk: PackageView; due: string | null }) {
+  const mon = fin.moneda(s);
+  const i = pk.hechas.length;
+  const sal = pk.charge ? fin.saldoDe(pk.charge) : 0;
+  const cl = (n: number) => (n === 1 ? '1 clase' : `${n} clases`);
+  const titulo = !pk.creado ? `Debe ${cl(-pk.restan)}`
+    : pk.faltan === 0 ? 'Terminó el paquete'
+      : `Le ${pk.restan === 1 ? 'queda 1 clase' : `quedan ${pk.restan} clases`}`;
+  const pago = !pk.creado ? null
+    : pk.pagado ? { t: 'Paquete pagado', cls: 'ok' }
+      : { t: `Falta pagar ${money(sal, mon)}`, cls: 'bad' };
+  const detalle = !pk.creado
+    ? `Ya tomó ${cl(i)} de un paquete que todavía no está cargado. Cuando pague, tocá «Registrar pago» y se acomoda solo.`
+    : pk.faltan === 0
+      ? `Hizo las ${pk.N} clases. La próxima ya es de un paquete nuevo${due ? `: paga el ${fmtLong(due)}` : ''}.`
+      : due ? `El paquete nuevo lo paga el ${fmtLong(due)}.` : '';
+  const puntos = pk.N <= 24;
+  return (
+    <div className="pkg" data-hechas={i} data-total={pk.N} data-restan={pk.restan}>
+      <div className="pkg-h">
+        <div className="pkg-n" aria-label={`${i} de ${pk.N} clases hechas`}><b>{i}</b><span>de {pk.N}</span></div>
+        <div className="pkg-t">
+          <strong>{titulo}</strong>
+          <small>{i === 0 ? 'Todavía no hizo clases de este paquete' : `Hizo ${cl(i)} de este paquete`}{pk.charge ? ` · empezó el ${shortDate(pk.charge.starts_on)}` : ''}</small>
+          {pago && <span className={`pill ${pago.cls}`}>{pago.t}</span>}
+        </div>
+      </div>
+      {puntos ? (
+        <ol className="pkg-dots">
+          {pk.hechas.map((h, j) => (
+            <li key={j} className={`pd done ${h.mark ? MARKS[h.mark].cls : 'ok'}`} title={h.mark ? MARKS[h.mark].label : 'Hecha antes de empezar la cuenta'}>
+              <i>{h.mark && h.mark !== 'p' ? MARKS[h.mark].short : j + 1}</i>
+              <small>{h.date ? diaMes(h.date) : '·'}</small>
+            </li>
+          ))}
+          {Array.from({ length: pk.faltan }, (_, j) => (
+            <li key={`f${j}`} className="pd" title="Todavía no la hizo">
+              <i>{i + j + 1}</i>
+              <small>{pk.proximas[j] ? diaMes(pk.proximas[j]!) : '·'}</small>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <div className="pkg-bar"><span style={{ width: `${Math.round((i / pk.N) * 100)}%` }} /></div>
+      )}
+      {(detalle || pk.adelantadas > 0) && (
+        <p className="pkg-s">
+          {detalle}
+          {pk.adelantadas > 0 ? `${detalle ? ' ' : ''}Son ${pk.faltan} de este paquete y ${pk.adelantadas} del paquete que sigue, que ya está cargado.` : ''}
+        </p>
+      )}
+      {puntos && pk.hechas.some((h) => h.mark === 'a' || h.mark === 'e') && (
+        <p className="pkg-k">A = faltó (la clase se cuenta igual){pk.hechas.some((h) => h.mark === 'e') ? ' · E = hizo los ejercicios por su cuenta' : ''}</p>
+      )}
+    </div>
   );
 }
 

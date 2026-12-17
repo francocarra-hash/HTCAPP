@@ -40,6 +40,27 @@ export type PayKind = 'debe' | 'pagar' | 'pronto' | 'aldia' | 'sinfecha';
 export interface PayState { k: PayKind; t: string; cls: string; due: string | null; monto: number; moneda: Moneda; restan?: number }
 export const urgente = (c: PayState): boolean => c.k === 'debe' || c.k === 'pagar';
 
+/** El paquete en curso, clase por clase: lo que ya tomó y lo que le falta. */
+export interface PackageView {
+  /** Clases que incluye el paquete. */
+  N: number;
+  /** Las que ya tomó de este paquete, en orden. Sin fecha: fueron antes de empezar a contar en la app. */
+  hechas: Array<{ date: string | null; mark: Mark | null }>;
+  /** Cuántas le faltan tomar de este paquete. */
+  faltan: number;
+  /** Fechas previstas de las que faltan, según su agenda (puede haber menos si no tiene días fijos). */
+  proximas: string[];
+  /** Saldo total de clases: el mismo número que usa el aviso de pago. */
+  restan: number;
+  /** Clases ya cargadas más allá de este paquete (pagó por adelantado el siguiente). */
+  adelantadas: number;
+  /** Período de este paquete; null si venía del saldo inicial o todavía no se cargó. */
+  charge: Charge | null;
+  pagado: boolean;
+  /** false: ya está tomando clases de un paquete nuevo que todavía no se cargó. */
+  creado: boolean;
+}
+
 export interface Fin {
   today: string;
   students: FinanceStudent[];
@@ -92,6 +113,8 @@ export interface Fin {
   programados(f: string): Array<{ s: FinanceStudent; time: string; from: string | null; planned: boolean }>;
   movidosDesde(f: string): Array<{ s: FinanceStudent; to: string; time: string | null }>;
   posPaquete(s: FinanceStudent, f: string): { i: number; N: number; primera: boolean; ultima: boolean; pagado: boolean } | null;
+  /** El paquete en curso, clase por clase (sólo alumnos que pagan por paquete y ya tienen la cuenta iniciada). */
+  paqueteActual(s: FinanceStudent): PackageView | null;
   etiquetaPaquete(s: FinanceStudent, f: string): { t: string; cls: string } | null;
   paqueteTxt(s: FinanceStudent, f: string): string;
   recordatorio(s: FinanceStudent): string;
@@ -367,6 +390,39 @@ export function makeFin(d: FinanceData): Fin {
     const c = cs[k - 1];
     return { i: n - ini, N: fin - ini, primera: n === ini + 1, ultima: n === fin, pagado: Boolean(c && saldoDe(c) <= 0) };
   };
+  /**
+   * Mismo recorrido que `posPaquete`, mirado desde hoy: en qué paquete está y cuántas lleva.
+   * Con clases por tomar, es el paquete de la próxima clase; si lo terminó justo, el que acaba de cerrar;
+   * si ya pasó de largo, el paquete nuevo que todavía no se cargó.
+   */
+  const paqueteActual = (s: FinanceStudent): PackageView | null => {
+    const sd = saldo(s);
+    if (!sd) return null;
+    const M = marcasDe(s.id).filter(([f]) => f >= sd.desde && f <= today);
+    const n = M.length;
+    const cs = contados(s);
+    const paq = clasesPaquete(s) || 4;
+    const bounds = [billing(s).saldo_inicial || 0];
+    for (const c of cs) bounds.push(bounds[bounds.length - 1]! + (c.sessions ?? 0));
+    const target = sd.restan > 0 ? n + 1 : Math.max(n, 1);
+    while (bounds[bounds.length - 1]! < target) bounds.push(bounds[bounds.length - 1]! + paq);
+    const k = bounds.findIndex((x) => x >= target);
+    const fin = bounds[k]!;
+    const N = k === 0 ? Math.max(paq, fin) : fin - bounds[k - 1]!;
+    const ini = fin - N;
+    const i = Math.min(N, Math.max(0, n - ini));
+    const dated = M.slice(Math.max(0, ini), Math.min(n, fin));
+    const hechas = [
+      ...Array.from({ length: Math.max(0, i - dated.length) }, () => ({ date: null, mark: null })),
+      ...dated.map(([date, mark]) => ({ date, mark })),
+    ];
+    const faltan = N - i;
+    const c = k > 0 ? cs[k - 1] ?? null : null;
+    return {
+      N, hechas, faltan, proximas: proximasClases(s, faltan), restan: sd.restan, adelantadas: Math.max(0, sd.restan - faltan),
+      charge: c, pagado: k === 0 ? true : Boolean(c && saldoDe(c) <= 0), creado: k === 0 || Boolean(c),
+    };
+  };
   const etiquetaPaquete = (s: FinanceStudent, f: string) => {
     const p = posPaquete(s, f);
     if (!p) return null;
@@ -517,7 +573,7 @@ export function makeFin(d: FinanceData): Fin {
     primeraDelMes, avisosCiclo, moneda, totalTxt,
     today, students: d.students, payments: d.payments, billing, estado, activos, isAsinc, modo, modoTxt, clasesSem, clasesPaquete,
     cuotaEn, pagosDe, marca, marcaExplicita, marcasDe, proximasClases, saldo, estadoPago, cobradoEn, proximos30, estadoProg, racha,
-    programados, movidosDesde, posPaquete, etiquetaPaquete, paqueteTxt, recordatorio, reporte, informePendiente,
+    programados, movidosDesde, posPaquete, paqueteActual, etiquetaPaquete, paqueteTxt, recordatorio, reporte, informePendiente,
   };
 }
 

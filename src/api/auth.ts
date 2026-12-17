@@ -11,7 +11,9 @@
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'crypto';
 import { NextFunction, Request, Response } from 'express';
 
-const TOKEN_TTL_MS = 1000 * 60 * 60 * 12; // coach: 12h
+// El profe trabaja todo el día con la app abierta: una sesión corta lo sacaba al login en medio de una rutina.
+// Dura 30 días y se renueva sola cada vez que abre la app (ver `renewToken`).
+const TOKEN_TTL_MS = 1000 * 60 * 60 * 24 * 30;
 const STUDENT_TTL_MS = 1000 * 60 * 60 * 24 * 30; // alumno: 30 días (lo abre desde el celular)
 
 export interface TokenPayload {
@@ -78,6 +80,13 @@ export function readToken(token: string): TokenPayload | null {
   } catch {
     return null;
   }
+}
+
+/** Token nuevo para el mismo dueño si el actual ya tiene más de un día; null si todavía es reciente. */
+export function renewToken(p: TokenPayload): string | null {
+  const ttl = p.sub === 'student' ? STUDENT_TTL_MS : TOKEN_TTL_MS;
+  if (p.exp - Date.now() > ttl - 1000 * 60 * 60 * 24) return null;
+  return p.sub === 'student' && p.sid ? issueStudentToken(p.sid) : issueToken();
 }
 
 /** Token válido de coach (un token de alumno no alcanza). */

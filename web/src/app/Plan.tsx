@@ -13,6 +13,35 @@ import { ask } from './dialog';
 
 type Start = 'prev' | 'blank' | 'paste';
 
+/**
+ * Borrador de lo que se está programando, guardado en el dispositivo a medida que se escribe.
+ * Si la app se cierra, se recarga o se vence la sesión, al volver a Planificar está todo como quedó.
+ */
+interface Draft {
+  v: 1; at: number; editingId: string | null; ids: string[]; date: string; status: 'planned' | 'done'; title: string;
+  routine: Routine; start: Start | null; baseId: string | null; mode: 'bloques' | 'texto'; text: string; textDirty: boolean;
+  why: ChangeCategory | null; whyText: string;
+}
+const DRAFT_KEY = 'autonom-plan-borrador';
+const DRAFT_DAYS = 14;
+function readDraft(): Draft | null {
+  try {
+    const d = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? 'null') as Draft | null;
+    if (!d || d.v !== 1 || !d.routine || !Array.isArray(d.routine.blocks) || !Array.isArray(d.ids)) return null;
+    if (Date.now() - d.at > DRAFT_DAYS * 86_400_000) { localStorage.removeItem(DRAFT_KEY); return null; }
+    return d;
+  } catch { return null; }
+}
+function writeDraft(d: Draft): void { try { localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); } catch { /* sin lugar: se sigue sin borrador */ } }
+function dropDraft(): void { try { localStorage.removeItem(DRAFT_KEY); } catch { /* nada */ } }
+const sameIds = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
+function draftWhen(at: number): string {
+  const d = new Date(at);
+  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const today = new Date();
+  return d.toDateString() === today.toDateString() ? `hoy a las ${hm}` : `el ${d.getDate()}/${d.getMonth() + 1} a las ${hm}`;
+}
+
 export function PlanSession({ students, initialIds, editing, avatar, library, onSaved, onCancel, onExit, onWriting, toast }: {
   students: StudentListItem[];
   initialIds: string[];
@@ -27,12 +56,22 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
   onWriting?: (on: boolean) => void;
   toast: (m: string) => void;
 }) {
-  const [ids, setIds] = useState<string[]>(editing?.participant_ids ?? initialIds);
+  // Borrador que quedó de antes. Se retoma solo si es de lo mismo que se abre ahora (la misma sesión en edición,
+  // o una sesión nueva para los mismos alumnos o sin alumno elegido); si no, se ofrece arriba sin pisar nada.
+  const [found] = useState<Draft | null>(() => {
+    const d = readDraft();
+    if (!d) return null;
+    if (editing) return d.editingId === editing.id ? d : null;
+    return d.editingId ? null : d.ids.every((id) => students.length === 0 || students.some((s) => s.id === id)) ? d : null;
+  });
+  const [d0] = useState<Draft | null>(() => (found && (editing || !initialIds.length || sameIds(initialIds, found.ids)) ? found : null));
+  const [offer, setOffer] = useState<Draft | null>(found && !d0 ? found : null);
+  const [ids, setIds] = useState<string[]>(d0?.ids ?? editing?.participant_ids ?? initialIds);
   // Últimos alumnos abiertos en Planificar (se guardan en el servidor: valen en cualquier dispositivo).
   const [recents, setRecents] = useState<string[]>([]);
   const [adding, setAdding] = useState(false);
-  const [why, setWhy] = useState<ChangeCategory | null>(null);
-  const [whyText, setWhyText] = useState('');
+  const [why, setWhy] = useState<ChangeCategory | null>(d0?.why ?? null);
+  const [whyText, setWhyText] = useState(d0?.whyText ?? '');
   const remember = (id: string) => { coachApi.pushPlanRecent(id).then((r) => setRecents(r.ids)).catch(() => undefined); };
   useEffect(() => {
     coachApi.planRecent().then((r) => setRecents(r.ids)).catch(() => undefined);
@@ -40,31 +79,60 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const choose = (id: string) => { setIds([id]); setAdding(false); remember(id); };
   const firstStudent = students.find((s) => s.id === ids[0]);
-  const [date, setDate] = useState(editing?.date ?? todayIso());
+  const [date, setDate] = useState(d0?.date ?? editing?.date ?? todayIso());
   // Lo habitual es cargar la sesión que acaba de dar: arranca en "Registrar". Al editar, queda como estaba.
-  const [status, setStatus] = useState<'planned' | 'done'>(editing?.status ?? 'done');
-  const [title, setTitle] = useState(editing?.title ?? '');
-  const [routine, setRoutine] = useState<Routine | null>(editing ? cloneKeepIds(editing.routine) : null);
-  const [start, setStart] = useState<Start | null>(editing ? 'prev' : null);
+  const [status, setStatus] = useState<'planned' | 'done'>(d0?.status ?? editing?.status ?? 'done');
+  const [title, setTitle] = useState(d0?.title ?? editing?.title ?? '');
+  const [routine, setRoutine] = useState<Routine | null>(d0 ? d0.routine : editing ? cloneKeepIds(editing.routine) : null);
+  const [start, setStart] = useState<Start | null>(d0 ? d0.start : editing ? 'prev' : null);
   // Sesión que se usó como base: no se repite en el panel de referencia (ya está en la hoja).
-  const [baseId, setBaseId] = useState<string | null>(null);
+  const [baseId, setBaseId] = useState<string | null>(d0?.baseId ?? null);
   const [ref, setRef] = useState<Profile | null>(null);
   const writing = routine != null;
   useEffect(() => { onWriting?.(writing); }, [writing, onWriting]);
   useEffect(() => () => onWriting?.(false), [onWriting]);
+  // Editar todo como texto (sin bloques), con el formato de siempre.
+  const [mode, setMode] = useState<'bloques' | 'texto'>(d0?.mode ?? 'bloques');
+  const [text, setText] = useState(d0?.text ?? '');
+  const [textDirty, setTextDirty] = useState(d0?.textDirty ?? false);
+  useEffect(() => { if (d0) toast(`Recuperé lo que estabas armando ${draftWhen(d0.at)}`); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Lo que se va armando queda guardado en el dispositivo (un instante después de cada cambio, y al salir de la app).
+  // Al editar una sesión, recién cuando se le cambia algo: abrirla para mirar no deja borrador.
+  const touched = useRef(Boolean(d0) || !editing);
+  const first = useRef(true);
+  const snapshot = useRef<Draft | null>(null);
+  const saved = useRef(false);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    touched.current = true;
+  }, [routine, text, title, date, status, ids, why, whyText]);
+  useEffect(() => {
+    snapshot.current = routine && ids.length && touched.current && (routineCount(routine) > 0 || (mode === 'texto' && text.trim() !== ''))
+      ? { v: 1, at: Date.now(), editingId: editing?.id ?? null, ids, date, status, title, routine, start, baseId, mode, text, textDirty, why, whyText }
+      : null;
+    if (!snapshot.current) return;
+    const t = window.setTimeout(() => { if (snapshot.current && !saved.current) writeDraft(snapshot.current); }, 400);
+    return () => window.clearTimeout(t);
+  }, [routine, ids, date, status, title, start, baseId, mode, text, textDirty, why, whyText, editing?.id]);
+  useEffect(() => {
+    const flush = () => { if (snapshot.current && !saved.current) writeDraft(snapshot.current); };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', flush);
+    return () => { window.removeEventListener('pagehide', flush); document.removeEventListener('visibilitychange', flush); flush(); };
+  }, []);
+  const discard = () => { saved.current = true; snapshot.current = null; dropDraft(); };
+
   const leave = onCancel ?? onExit;
   const back = leave && writing
-    ? async () => { if (await ask({ title: '¿Salir sin guardar?', body: 'Se pierde la rutina que estabas armando.', confirm: 'Salir sin guardar', cancel: 'Seguir armando', danger: true })) leave(); }
+    ? async () => {
+        if (await ask({ title: '¿Salir sin guardar?', body: 'Se descarta la rutina que estabas armando.', confirm: 'Salir sin guardar', cancel: 'Seguir armando', danger: true })) { discard(); leave(); }
+      }
     : leave;
   const [refIdx, setRefIdx] = useState(0);
   const [refOpen, setRefOpen] = useState(true);
   const [pasting, setPasting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  // Editar todo como texto (sin bloques), con el formato de siempre.
-  const [mode, setMode] = useState<'bloques' | 'texto'>('bloques');
-  const [text, setText] = useState('');
-  const [textDirty, setTextDirty] = useState(false);
   const toText = () => { if (routine) { setText(routineToText(routine)); setTextDirty(false); setMode('texto'); } };
   /** Cambia la rutina entera (usar otra sesión como base, pegar texto): si se está editando como texto, el texto también. */
   const replaceRoutine = (r: Routine) => {
@@ -148,9 +216,11 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
           date, title: title.trim() || null, status, participant_ids: ids, routine: clean,
           change_category: why, change_reason: whyText.trim() || null,
         });
+        discard();
         onSaved(ids, 'Sesión actualizada');
       } else {
         await coachApi.createRoutine({ date, title: title.trim() || null, status, participant_ids: ids, routine: clean });
+        discard();
         onSaved(ids, status === 'planned' ? `Rutina asignada para el ${shortDate(date)}` : 'Sesión registrada');
       }
     } catch (e) { setErr((e as ApiError).message); } finally { setBusy(false); }
@@ -200,6 +270,23 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
     <>
       <TopHeader title={editing ? 'Editar sesión' : 'Planificar'} onBack={writing ? back : onCancel} right={avatar}
         sub={<span>{editing ? cap(longDate(editing.date)) : 'Armá la próxima sesión por bloques'}</span>} />
+
+      {offer && (
+        <div className="phase warn" style={{ marginTop: 4, marginBottom: 10 }}>
+          <span className="ph-tag">Sin guardar</span>
+          <div>
+            Quedó una rutina a medio armar {draftWhen(offer.at)}
+            {(() => { const n = students.filter((s) => offer.ids.includes(s.id)).map((s) => firstName(s.name)); return n.length ? ` para ${n.join(' y ')}` : ''; })()}.
+            <div className="actions" style={{ marginTop: 8 }}>
+              <button className="btn sm primary" onClick={() => {
+                setIds(offer.ids); setDate(offer.date); setStatus(offer.status); setTitle(offer.title); setRoutine(offer.routine); setStart(offer.start);
+                setBaseId(offer.baseId); setMode(offer.mode); setText(offer.text); setTextDirty(offer.textDirty); setOffer(null);
+              }}>Seguir con esa</button>
+              <button className="btn sm ghost" onClick={() => { dropDraft(); setOffer(null); }}>Descartarla</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <section className="card" style={{ marginTop: 4 }}>
         {!ids.length ? (

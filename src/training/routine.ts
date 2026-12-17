@@ -26,6 +26,8 @@ export interface RoutineGroup { id: string; items: RoutineItem[] }
 export interface RoutineBlock { id: string; kind: BlockKind; title: string; rounds: number | null; groups: RoutineGroup[] }
 export interface Routine { blocks: RoutineBlock[]; note?: string | null }
 
+/** Largo máximo de un ejercicio o una nota (antes 140: no alcanzaba para una indicación completa). */
+export const ITEM_MAX = 600;
 const Id = z.string().trim().min(1).max(60);
 export const RoutineSchema = z.object({
   blocks: z
@@ -33,7 +35,7 @@ export const RoutineSchema = z.object({
       z.object({
         id: Id,
         kind: z.enum(['list', 'circuit', 'superset', 'notes']),
-        title: z.string().trim().max(60),
+        title: z.string().trim().max(120, 'El nombre del bloque no puede pasar los 120 caracteres.'),
         rounds: z.number().int().min(1).max(30).nullable(),
         groups: z
           .array(
@@ -43,8 +45,8 @@ export const RoutineSchema = z.object({
                 .array(
                   z.object({
                     id: Id,
-                    name: z.string().trim().min(1).max(140),
-                    dose: z.string().trim().max(140).default(''),
+                    name: z.string().trim().min(1).max(ITEM_MAX, `Un renglón no puede pasar los ${ITEM_MAX} caracteres. Si es una explicación larga, partila en dos renglones.`),
+                    dose: z.string().trim().max(ITEM_MAX, `Un renglón no puede pasar los ${ITEM_MAX} caracteres. Si es una explicación larga, partila en dos renglones.`).default(''),
                     who: z.string().trim().min(1).max(40).optional(),
                   }),
                 )
@@ -55,7 +57,7 @@ export const RoutineSchema = z.object({
       }),
     )
     .max(30),
-  note: z.string().trim().max(1000).nullable().optional(),
+  note: z.string().trim().max(4000, 'La nota de la sesión no puede pasar los 4000 caracteres.').nullable().optional(),
 });
 
 /** "Copenhagen 30s+10r" → nombre "Copenhagen", dosis "30s+10r". */

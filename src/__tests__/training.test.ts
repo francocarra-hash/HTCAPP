@@ -408,6 +408,53 @@ describe('API — alumnos, sesiones y permisos', () => {
     expect((await request(a).post('/api/login').send({ username: 'ana', password: reset.body.password })).status).toBe(200);
   });
 
+  test('un renglón largo de la programación se guarda entero (antes cortaba en 140 caracteres)', async () => {
+    const a = app();
+    const auth = await coach(a);
+    const ana = await request(a).post('/api/training/students').set('Authorization', auth).send({ name: 'Ana' });
+    const largo = 'Pallof press con banda desde rodillas, 3 segundos de pausa con los brazos extendidos, costillas abajo, respirar por la nariz, y si molesta el hombro bajar la tensión de la banda. '.repeat(3).trim();
+    expect(largo.length).toBeGreaterThan(500);
+    const mk = (name: string) => ({ blocks: [{ id: 'm', kind: 'notes', title: 'Notas', rounds: null, groups: [{ id: 'g0', items: [{ id: 'i0', name, dose: '' }] }] }] });
+    const ok = await request(a).post('/api/training/sessions/routine').set('Authorization', auth)
+      .send({ date: '2026-10-20', status: 'planned', participant_ids: [ana.body.student.id], routine: mk(largo) });
+    expect(ok.status).toBe(201);
+    expect(ok.body.session.routine.blocks[0].groups[0].items[0].name).toBe(largo);
+    // Como texto también: un renglón largo dentro de un circuito.
+    const prev = await request(a).post('/api/training/sessions/preview').set('Authorization', auth)
+      .send({ text: `[Plank 45s - ${largo} 10] x2`, student_ids: [ana.body.student.id], default_date: '2026-10-21' });
+    const saved = await request(a).post('/api/training/sessions/routine').set('Authorization', auth)
+      .send({ date: '2026-10-21', status: 'done', participant_ids: [ana.body.student.id], routine: prev.body.sessions[0].routine });
+    expect(saved.status).toBe(201);
+    // El tope nuevo avisa en castellano.
+    const no = await request(a).post('/api/training/sessions/routine').set('Authorization', auth)
+      .send({ date: '2026-10-22', status: 'planned', participant_ids: [ana.body.student.id], routine: mk('x'.repeat(601)) });
+    expect(no.status).toBe(400);
+    expect(no.body.message).toMatch(/600 caracteres/);
+  });
+
+  test('la sesión del profe dura 30 días y se renueva sola al abrir la app', async () => {
+    const a = app();
+    const login = await request(a).post('/api/login').send({ username: 'profe', password: 'profe-secreto' });
+    const token = login.body.token as string;
+    const exp = (t: string) => JSON.parse(Buffer.from(t.split('.')[0]!, 'base64url').toString()).exp as number;
+    const DAY = 86_400_000;
+    expect(exp(token) - Date.now()).toBeGreaterThan(29 * DAY);
+    // Recién emitido: no hace falta renovarlo.
+    expect((await request(a).get('/api/session').set('Authorization', `Bearer ${token}`)).body.token).toBeNull();
+    // Pasados unos días, abrir la app devuelve uno nuevo, que vence más tarde y sirve.
+    const real = Date.now;
+    Date.now = () => real() + 3 * DAY;
+    try {
+      const s = await request(a).get('/api/session').set('Authorization', `Bearer ${token}`);
+      expect(s.body.role).toBe('coach');
+      expect(exp(s.body.token)).toBeGreaterThan(exp(token));
+      expect((await request(a).get('/api/training/students').set('Authorization', `Bearer ${s.body.token}`)).status).toBe(200);
+      // A los 31 días sin abrirla, el viejo ya no sirve.
+      Date.now = () => real() + 31 * DAY;
+      expect((await request(a).get('/api/training/students').set('Authorization', `Bearer ${token}`)).status).toBe(401);
+    } finally { Date.now = real; }
+  });
+
   test('rutina asignada: el alumno tilda, anota, termina y al profe le llega', async () => {
     const a = app();
     const auth = await coach(a);
