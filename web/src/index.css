@@ -5,6 +5,7 @@
 @import "./app/social.css";
 @import "./app/monitoring.css";
 @import "./app/autonom.css";
+@import "./app/wellness/wellness.css";
 
 @theme {
   --font-sans: "Hanken Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;

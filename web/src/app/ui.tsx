@@ -57,6 +57,9 @@ export const Icon = {
   sun: svg(<><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.5 1.5M17.2 17.2l1.5 1.5M5.3 18.7l1.5-1.5M17.2 6.8l1.5-1.5" /></>),
   moon: svg(<path d="M20 14.2A8.2 8.2 0 0 1 9.8 4a8.2 8.2 0 1 0 10.2 10.2z" />),
   star: svg(<path d="M12 3.5l2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9 6.7 19.6l1-5.8-4.2-4.1 5.9-.9z" />),
+  leaf: svg(<><path d="M5 19c0-8.5 5-13.5 14.5-14.5C19.5 14 14 19 5 19z" /><path d="M5 19l8.5-8.5" /></>),
+  pause: svg(<><path d="M9 6v12" /><path d="M15 6v12" /></>),
+  lock: svg(<><rect x="5.5" y="11" width="13" height="9" rx="2" /><path d="M8.5 11V8a3.5 3.5 0 017 0v3" /></>),
 };
 
 /** Etiqueta de capacidad: color + nombre escrito (nunca sólo color). */

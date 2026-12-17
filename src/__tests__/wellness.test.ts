@@ -426,6 +426,23 @@ describe('propuestas, reflexión y devolución', () => {
     expect(closed.review.closed_at).toBeTruthy();
   });
 
+  test('una reflexión anterior sin responder sigue pendiente; finalizar sin devolución la saca de la lista', async () => {
+    const { me, pro, ana } = await setup();
+    const PREV = addDays(WEEK, -7);
+    await me().put(`/reflections/${PREV}`, { helped: 'La semana pasada', share: true });
+    await me().put(`/reflections/${WEEK}`, { helped: 'Esta semana', share: true });
+    const row = async () => (await pro.get()).body.students.find((x: { id: string }) => x.id === ana.id);
+
+    await pro.put(`/students/${ana.id}/reviews/${WEEK}`, { observation: 'Bien', send: true });
+    expect(await row()).toMatchObject({ review_pending: true, reflection: { week: PREV } });
+    expect((await pro.get(`/students/${ana.id}`)).body.week).toBe(PREV);
+
+    // Sin nada para decir esa semana: se finaliza y el alumno no recibe nada.
+    await pro.put(`/students/${ana.id}/reviews/${PREV}`, { close: true });
+    expect(await row()).toMatchObject({ review_pending: false });
+    expect((await me().get()).body.reviews.map((r: { week: string }) => r.week)).toEqual([WEEK]);
+  });
+
   test('el alumno puede modificar o rechazar la propuesta; no se puede proponer sobre un hábito privado', async () => {
     const { me, pro, ana } = await setup();
     const s0 = (await me().post('/habits', { ...WALK, shared: true })).body;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { ApiError } from '../api';
 import {
   addDays, CAP_LABEL, CapacityId, firstName, longDate, Occurrence, ProcessPhase, Profile, relDays, Session, studentApi, todayIso,
@@ -12,8 +12,9 @@ import { CapTag, Enter, Icon, Skeleton, TabBar, TabDef, TopHeader, useDirection,
 import { Avatar, Community, PeopleProvider, PhotoPicker, usePeople, useUnread } from './social';
 import { MyPlan } from './MyPlan';
 import { RecordSheet } from './Record';
+import { useWellness, WellnessProfileCard, WellnessTab } from './wellness/Student';
 
-type Tab = 'hoy' | 'progreso' | 'historial' | 'comunidad' | 'perfil';
+type Tab = 'hoy' | 'wellness' | 'progreso' | 'historial' | 'comunidad' | 'perfil';
 
 /** Rutina asignada que el alumno todavía no terminó (la más próxima o atrasada). */
 export function pendingSession(p: Profile): Session | undefined {
@@ -52,9 +53,11 @@ export default function StudentApp({ onLogout }: { onLogout: () => void }) {
 
 function StudentHome({ onLogout }: { onLogout: () => void }) {
   const [unread, reloadUnread] = useUnread();
+  const [well, setWell, wellError, reloadWell] = useWellness(true);
   const { reload: reloadPeople } = usePeople();
   const TABS: TabDef<Tab>[] = [
     { id: 'hoy', label: 'Hoy', icon: Icon.routine },
+    { id: 'wellness', label: 'Wellness', icon: Icon.leaf, badge: well?.pending },
     { id: 'progreso', label: 'Progreso', icon: Icon.progress },
     { id: 'historial', label: 'Historial', icon: Icon.history },
     { id: 'comunidad', label: 'Comunidad', icon: Icon.chat, badge: unread },
@@ -88,12 +91,13 @@ function StudentHome({ onLogout }: { onLogout: () => void }) {
   const s = profile?.student;
   const pending = profile ? pendingSession(profile) : undefined;
   const last = profile ? lastRealized(profile) : undefined;
-  const titles: Record<Tab, string> = { hoy: pending ? 'Tu rutina' : 'Hoy', progreso: 'Progreso', historial: 'Historial', comunidad: 'Comunidad', perfil: 'Perfil' };
+  const titles: Record<Tab, string> = { hoy: pending ? 'Tu rutina' : 'Hoy', wellness: 'Wellness', progreso: 'Progreso', historial: 'Historial', comunidad: 'Comunidad', perfil: 'Perfil' };
   const sub = !profile ? null
     : tab === 'hoy'
       ? pending
         ? <><span>Para el <b>{longDate(pending.date)}</b></span>{prog && <span><b>{prog.done}</b> de {prog.total}</span>}</>
         : <span>Hola, {firstName(profile.student.name)}</span>
+      : tab === 'wellness' ? <span>Hábitos que puedas sostener</span>
       : tab === 'progreso' ? <span>Tus marcas y tu constancia</span>
       : tab === 'historial' ? <span>{profile.sessions.length} sesiones</span>
       : tab === 'comunidad' ? <span>Tu profe y el grupo</span>
@@ -122,6 +126,7 @@ function StudentHome({ onLogout }: { onLogout: () => void }) {
                         onProgress={onProgress} onDone={() => { setProg(null); load(); }} toast={showToast} />
                     )
                     : <TodayIdle profile={profile} last={last} onMethod={() => setMethod(true)} />)}
+                  {tab === 'wellness' && <WellnessTab state={well} onState={setWell} error={wellError} reload={reloadWell} toast={showToast} />}
                   {tab === 'progreso' && (
                     <>
                       <StudentReports reports={profile.reports ?? []} onSeen={markSeen} />
@@ -133,7 +138,7 @@ function StudentHome({ onLogout }: { onLogout: () => void }) {
                   {tab === 'comunidad' && <Community isCoach={false} toast={showToast} onRead={reloadUnread} />}
                   {tab === 'perfil' && (
                     <ProfileTab profile={profile} onLogout={onLogout} onSaved={() => showToast('Contraseña actualizada')} toast={showToast}
-                      onMethod={() => setMethod(true)} onCapacity={setCapOpen}
+                      onMethod={() => setMethod(true)} onCapacity={setCapOpen} wellness={<WellnessProfileCard state={well} onOpen={() => go('wellness')} />}
                       onData={() => { load(); reloadPeople(); showToast('Datos guardados'); }} />
                   )}
                 </Enter>
@@ -264,9 +269,9 @@ export function ProcessTimeline({ phases }: { phases: ProcessPhase[] }) {
   );
 }
 
-function ProfileTab({ profile, onLogout, onSaved, onData, toast, onMethod, onCapacity }: {
+function ProfileTab({ profile, onLogout, onSaved, onData, toast, onMethod, onCapacity, wellness }: {
   profile: Profile; onLogout: () => void; onSaved: () => void; onData: () => void; toast: (m: string) => void;
-  onMethod: () => void; onCapacity: (c: CapacityId) => void;
+  onMethod: () => void; onCapacity: (c: CapacityId) => void; wellness: ReactNode;
 }) {
   const s = profile.student;
   const { stats, highlights, capacities } = profile.progress;
@@ -319,6 +324,8 @@ function ProfileTab({ profile, onLogout, onSaved, onData, toast, onMethod, onCap
       </section>
 
       <MyPlan toast={toast} />
+
+      {wellness}
 
       {s.goal && (
         <section className="card">

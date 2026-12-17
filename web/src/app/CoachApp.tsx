@@ -21,13 +21,14 @@ import { RecordSheet } from './Record';
 import { HistoryList, RoutineBlocks } from './RoutineView';
 import { lastRealized, NextCard, ProcessTimeline } from './StudentApp';
 import { Enter, Icon, Seg, Sheet, Skeleton, TabBar, TabDef, TopHeader, useDirection, useToast } from './ui';
+import { useWellnessPending, WellnessCoach, WellnessCoachCard } from './wellness/Coach';
 import { forceTheme } from './theme';
 import { ask } from './dialog';
 
-type Tab = 'hoy' | 'alumnos' | 'planificar' | 'finanzas' | 'asistencia' | 'mas' | 'ejercicios' | 'evaluaciones' | 'comunidad';
+type Tab = 'hoy' | 'alumnos' | 'planificar' | 'finanzas' | 'asistencia' | 'mas' | 'ejercicios' | 'evaluaciones' | 'comunidad' | 'wellness';
 type BarTab = 'hoy' | 'alumnos' | 'planificar' | 'comunidad' | 'mas';
 /** Pantallas que se abren desde "Más" (no tienen pestaña propia abajo). */
-const IN_MAS: Tab[] = ['ejercicios', 'evaluaciones', 'finanzas', 'asistencia'];
+const IN_MAS: Tab[] = ['ejercicios', 'evaluaciones', 'finanzas', 'asistencia', 'wellness'];
 type DetailTab = 'rutina' | 'progreso' | 'historial' | 'informes' | 'agenda' | 'pagos' | 'datos';
 const DETAIL_ORDER: DetailTab[] = ['rutina', 'progreso', 'historial', 'informes', 'agenda', 'pagos', 'datos'];
 
@@ -52,6 +53,8 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
   const [unread, reloadUnread] = useUnread();
   const { byId, reload: reloadPeople } = usePeople();
   const [tab, setTab] = useState<Tab>('hoy');
+  const [wellPending, reloadWell] = useWellnessPending();
+  const [wellStudent, setWellStudent] = useState<{ key: number; id: string | null }>({ key: 0, id: null });
   // Las pantallas de evaluación sólo están diseñadas en claro.
   useEffect(() => {
     forceTheme(tab === 'evaluaciones' ? 'light' : null);
@@ -161,7 +164,7 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
   const tabs: TabDef<BarTab>[] = [
     ...TABS.slice(0, 3),
     { id: 'comunidad', label: 'Comunidad', icon: Icon.chat, badge: unread },
-    TABS[3]!,
+    { ...TABS[3]!, badge: wellPending },
   ];
 
   const right = (
@@ -198,6 +201,9 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
               )}
               {tab === 'finanzas' && <FinanzasView fin={fin} right={right} onOpen={openStudent} reload={loadFin} toast={showToast} onBack={() => setTab('mas')} />}
               {tab === 'asistencia' && <AttendanceRegister fin={fin} right={right} onOpen={openStudent} onBack={() => setTab('mas')} />}
+              {tab === 'wellness' && (
+                <WellnessCoach key={wellStudent.key} initial={wellStudent.id} right={right} toast={showToast} onChanged={reloadWell} onBack={() => setTab('mas')} />
+              )}
               {tab === 'comunidad' && (
                 <>
                   <TopHeader title="Comunidad" right={right} />
@@ -210,6 +216,10 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
                   <Enter>
                     <button className="menuopt" onClick={() => go('finanzas')}>
                       <span className="ic">{Icon.money}</span><span><b>Finanzas</b><small>Pagos para cobrar, cobrado por mes y reportes</small></span>
+                    </button>
+                    <button className="menuopt" onClick={() => { setWellStudent({ key: Date.now(), id: null }); go('wellness'); }}>
+                      <span className="ic">{Icon.leaf}</span>
+                      <span><b>Wellness</b><small>{wellPending ? `${wellPending === 1 ? '1 reflexión espera' : `${wellPending} reflexiones esperan`} tu devolución` : 'Hábitos, reflexiones semanales y devoluciones'}</small></span>
                     </button>
                     <button className="menuopt" onClick={() => go('asistencia')}>
                       <span className="ic">{Icon.calendar}</span><span><b>Asistencia</b><small>Registro de presentes y ausencias, por mes y por alumno</small></span>
@@ -250,6 +260,7 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
                     onDeleted={() => { setSelected(null); refresh(); showToast('Alumno eliminado'); }}
                     onChanged={refresh}
                     onPlan={startPlan}
+                    onWellness={(sid) => { setWellStudent({ key: Date.now(), id: sid }); setTab('wellness'); window.scrollTo(0, 0); }}
                     onEvaluate={(s) => {
                       setEvalCtx({ key: Date.now(), studentId: s.id, prefill: { key: Date.now(), name: s.name, age: s.age, sex: s.sex } });
                       setLegacy(false);
@@ -615,11 +626,11 @@ function CredentialsSheet({ student, password, toast, onClose }: { student: Stud
 
 // ── perfil del alumno (vista del coach) ─────────────────────────────────────
 
-function StudentDetail({ id, initialTab, fin, reloadFin, all, right, toast, onBack, onDeleted, onChanged, onPlan, onEvaluate, onOpenAssessment }: {
+function StudentDetail({ id, initialTab, fin, reloadFin, all, right, toast, onBack, onDeleted, onChanged, onPlan, onWellness, onEvaluate, onOpenAssessment }: {
   id: string; initialTab: DetailTab; fin: ReturnType<typeof makeFin> | null; reloadFin: () => void;
   all: StudentListItem[]; right: ReactNode; toast: (m: string) => void;
   onBack: () => void; onDeleted: () => void; onChanged: () => void;
-  onPlan: (ids: string[], editing?: Session | null) => void;
+  onPlan: (ids: string[], editing?: Session | null) => void; onWellness: (id: string) => void;
   onEvaluate: (s: Student) => void; onOpenAssessment: (studentId: string, assessmentId: string) => void;
 }) {
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -748,6 +759,7 @@ function StudentDetail({ id, initialTab, fin, reloadFin, all, right, toast, onBa
                 <AttendanceLog fin={fin} studentId={s.id} />
               </>
             )}
+            {tab === 'datos' && <WellnessCoachCard id={s.id} onOpen={() => onWellness(s.id)} />}
             {tab === 'datos' && (
               <DataTab profile={profile} toast={toast} onEvaluate={() => onEvaluate(s)}
                 onOpenAssessment={(aid) => onOpenAssessment(s.id, aid)}

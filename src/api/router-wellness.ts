@@ -366,8 +366,9 @@ export function createCoachWellnessRouter(repo: TrainingRepository, w: WellnessR
       const active = views.filter((h) => h.student_id === s.id);
       const refl = reflections.filter((r) => r.student_id === s.id && r.shared);
       const revs = reviews.filter((r) => r.student_id === s.id);
-      const latest = refl[refl.length - 1] ?? null;
-      const reviewed = latest ? revs.find((r) => r.week === latest.week && r.sent_at) : undefined;
+      // Pendiente: la reflexión compartida más reciente que todavía no tiene devolución ni revisión finalizada.
+      const waiting = [...refl].reverse().find((r) => !revs.some((x) => x.week === r.week && (x.sent_at || x.closed_at)));
+      const latest = waiting ?? refl[refl.length - 1] ?? null;
       const closedWeeks = active.map((h) => h.weeks.find((x) => x.week === lastWeek)).filter((x): x is WeekSummary => Boolean(x && x.adherence != null));
       const enough = closedWeeks.some((x) => (x.coverage != null ? x.coverage >= 70 : x.done + x.partial + x.missed > 0));
       return {
@@ -377,7 +378,7 @@ export function createCoachWellnessRouter(repo: TrainingRepository, w: WellnessR
         proposals_pending: mine.filter((h) => h.status === 'proposed').length + revs.filter((r) => r.sent_at && r.proposal_status === 'pending').length,
         reflection: latest ? { week: latest.week, shared_at: latest.shared_at } : null,
         /** Compartió una reflexión y todavía no tiene devolución. */
-        review_pending: Boolean(latest && !reviewed),
+        review_pending: Boolean(waiting),
         /** null: no hay hábitos compartidos activos · false: la semana pasada casi no hay registros (no es un fracaso, es falta de datos). */
         data_enough: active.length ? enough : null,
         last_review_at: [...revs].reverse().find((r) => r.sent_at)?.sent_at ?? null,
@@ -405,7 +406,7 @@ export function createCoachWellnessRouter(repo: TrainingRepository, w: WellnessR
     const shared = sharedOnly(habits).filter((h) => VISIBLE.includes(h.status));
     const ids = new Set(shared.map((h) => h.id));
     const refl = reflections.filter((r) => r.shared);
-    const unreviewed = [...refl].reverse().find((r) => !reviews.some((x) => x.week === r.week && x.sent_at));
+    const unreviewed = [...refl].reverse().find((r) => !reviews.some((x) => x.week === r.week && (x.sent_at || x.closed_at)));
     const week = weekParam ?? unreviewed?.week ?? addDays(weekStart(today), -7);
     const views = await viewsFor(w, shared, today);
     const logs = byHabit(await w.listLogs([...ids], week));
