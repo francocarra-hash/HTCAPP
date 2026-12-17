@@ -20,7 +20,7 @@ export const HABIT_STATUS: Record<Habit['status'], string> = {
   draft: 'Borrador', proposed: 'Propuesta', active: 'Activo', paused: 'Pausado', integrated: 'Integrado', archived: 'Archivado', rejected: 'Rechazado',
 };
 
-const num = (n: number): string => String(Math.round(n * 100) / 100).replace('.', ',');
+export const num = (n: number): string => String(Math.round(n * 100) / 100).replace('.', ',');
 const plural = (n: number, one: string, many: string): string => `${num(n)} ${n === 1 ? one : many}`;
 export const dimLabel = (dims: Dimension[], id: DimensionId): string => dims.find((d) => d.id === id)?.label ?? id;
 
@@ -145,8 +145,81 @@ export const draftFromHabit = (h: Habit): Draft => ({
 });
 
 const KIND_OPTS: Array<[Kind, string]> = [['binary', 'Sí / No'], ['duration', 'Minutos'], ['quantity', 'Cantidad'], ['frequency', 'Veces']];
-const txt = (v: string): string | null => v.trim() || null;
-const parseNum = (v: string): number | null => { const n = Number(v.replace(',', '.')); return v.trim() && Number.isFinite(n) ? n : null; };
+export const txt = (v: string): string | null => v.trim() || null;
+export const parseNum = (v: string): number | null => { const n = Number(v.replace(',', '.')); return v.trim() && Number.isFinite(n) ? n : null; };
+
+type Shape = Pick<VersionFields, 'kind' | 'target' | 'unit' | 'schedule' | 'days' | 'quota' | 'cue' | 'minimum'>;
+/** Qué le falta a la forma de un hábito para poder guardarse (o null si está completa). */
+export function shapeError(d: Shape, target: string): string | null {
+  const t = parseNum(target);
+  if (d.kind !== 'binary' && (t == null || t <= 0)) return 'Falta la meta: un número mayor que cero.';
+  if (d.kind === 'quantity' && !d.unit?.trim()) return 'Falta la unidad: vasos, páginas…';
+  if (d.schedule === 'days' && !d.days.length) return 'Elegí al menos un día.';
+  return null;
+}
+export const shapeValues = (d: Shape, target: string): { target: number | null; quota: number | null } => ({
+  target: d.kind === 'binary' ? null : parseNum(target), quota: d.schedule === 'weekly' && d.kind !== 'frequency' ? d.quota ?? 3 : null,
+});
+
+/** Cómo se registra, la meta, el calendario, la señal y la versión mínima. Lo comparten un hábito y una práctica colectiva. */
+export function HabitShape({ d, set, target, setTarget, lockKind }: {
+  d: Shape; set: (p: Partial<Shape>) => void; target: string; setTarget: (v: string) => void; lockKind?: boolean;
+}) {
+  const weeklyFreq = d.kind === 'frequency' && d.schedule === 'weekly';
+  const toggleDay = (i: number) => set({ days: d.days.includes(i) ? d.days.filter((x) => x !== i) : [...d.days, i].sort() });
+  return (
+    <>
+    <div className="field full">
+      <span className="lab">Cómo se registra</span>
+      {lockKind
+        ? <p className="hint" style={{ margin: 0 }}>{KIND_OPTS.find(([k]) => k === d.kind)?.[1]} — el tipo no se cambia una vez creado.</p>
+        : <Seg small options={KIND_OPTS} value={d.kind} onChange={(kind) => set({ kind, unit: kind === 'quantity' ? d.unit : null })} />}
+    </div>
+    {d.kind !== 'binary' && (
+      <>
+        <div className={`field${d.kind === 'quantity' ? '' : ' full'}`}>
+          <label htmlFor="wh-target">{d.kind === 'duration' ? 'Meta (minutos por día)' : d.kind === 'frequency' ? `Meta (veces por ${weeklyFreq ? 'semana' : 'día'})` : 'Meta por día'}</label>
+          <input id="wh-target" inputMode="decimal" value={target} placeholder={d.kind === 'duration' ? '20' : '3'} onChange={(e) => setTarget(e.target.value)} />
+        </div>
+        {d.kind === 'quantity' && (
+          <div className="field">
+            <label htmlFor="wh-unit">Unidad</label>
+            <input id="wh-unit" value={d.unit ?? ''} maxLength={20} placeholder="vasos, páginas…" onChange={(e) => set({ unit: txt(e.target.value) })} />
+          </div>
+        )}
+      </>
+    )}
+
+    <div className="field full">
+      <span className="lab">Calendario</span>
+      <Seg small options={[['days', 'Días fijos'], ['weekly', 'Flexible en la semana']] as Array<[ScheduleKind, string]>} value={d.schedule} onChange={(schedule) => set({ schedule })} />
+      {d.schedule === 'days' ? (
+        <div className="daypick" role="group" aria-label="Días de la semana">
+          {DAY_LETTER.map((l, i) => <button key={i} aria-pressed={d.days.includes(i)} aria-label={DAY_SHORT[i]} onClick={() => toggleDay(i)}>{l}</button>)}
+        </div>
+      ) : weeklyFreq ? (
+        <small>Sumás cada vez que lo hacés; la meta es el total de la semana.</small>
+      ) : (
+        <div className="stepper">
+          <button aria-label="Un día menos" disabled={(d.quota ?? 3) <= 1} onClick={() => set({ quota: Math.max(1, (d.quota ?? 3) - 1) })}>−</button>
+          <b>{plural(d.quota ?? 3, 'día', 'días')} por semana</b>
+          <button aria-label="Un día más" disabled={(d.quota ?? 3) >= 7} onClick={() => set({ quota: Math.min(7, (d.quota ?? 3) + 1) })}>+</button>
+        </div>
+      )}
+    </div>
+
+    <div className="field full">
+      <label htmlFor="wh-cue">Señal <i>(cuándo, o después de qué)</i></label>
+      <input id="wh-cue" value={d.cue ?? ''} maxLength={200} placeholder="Ej.: después de almorzar" onChange={(e) => set({ cue: txt(e.target.value) })} />
+    </div>
+    <div className="field full">
+      <label htmlFor="wh-min">Versión mínima <i>(lo que hacés en un día difícil)</i></label>
+      <input id="wh-min" value={d.minimum ?? ''} maxLength={200} placeholder="Ej.: caminar 5 minutos" onChange={(e) => set({ minimum: txt(e.target.value) })} />
+      <small>Cuenta como práctica parcial, no como la meta completa.</small>
+    </div>
+    </>
+  );
+}
 
 /**
  * Formulario de un hábito. Lo usan el alumno (crear, editar, aceptar una propuesta),
@@ -162,19 +235,15 @@ export function HabitEditor({ title, initial, dimensions, mode, submit, onSave, 
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const set = (p: Partial<Draft>) => setD((x) => ({ ...x, ...p }));
-  const weeklyFreq = d.kind === 'frequency' && d.schedule === 'weekly';
-  const toggleDay = (i: number) => set({ days: d.days.includes(i) ? d.days.filter((x) => x !== i) : [...d.days, i].sort() });
 
   const save = async () => {
     setErr('');
-    const t = parseNum(target);
     if (!d.name.trim()) { setErr('Ponele un nombre corto y concreto.'); return; }
-    if (d.kind !== 'binary' && (t == null || t <= 0)) { setErr('Falta la meta: un número mayor que cero.'); return; }
-    if (d.kind === 'quantity' && !d.unit?.trim()) { setErr('Falta la unidad: vasos, páginas…'); return; }
-    if (d.schedule === 'days' && !d.days.length) { setErr('Elegí al menos un día.'); return; }
+    const bad = shapeError(d, target);
+    if (bad) { setErr(bad); return; }
     setBusy(true);
     try {
-      await onSave({ ...d, name: d.name.trim(), target: d.kind === 'binary' ? null : t, quota: d.schedule === 'weekly' && d.kind !== 'frequency' ? d.quota ?? 3 : null });
+      await onSave({ ...d, name: d.name.trim(), ...shapeValues(d, target) });
     } catch (e) {
       setErr((e as ApiError).message || 'No se pudo guardar. Probá de nuevo.');
       setBusy(false);
@@ -200,54 +269,7 @@ export function HabitEditor({ title, initial, dimensions, mode, submit, onSave, 
           <input id="wh-purpose" value={d.purpose ?? ''} maxLength={300} placeholder="¿Para qué lo querés? Ej.: moverme más en el día" onChange={(e) => set({ purpose: txt(e.target.value) })} />
         </div>
 
-        <div className="field full">
-          <span className="lab">Cómo se registra</span>
-          {lockKind
-            ? <p className="hint" style={{ margin: 0 }}>{KIND_OPTS.find(([k]) => k === d.kind)?.[1]} — el tipo no se cambia una vez creado.</p>
-            : <Seg small options={KIND_OPTS} value={d.kind} onChange={(kind) => set({ kind, unit: kind === 'quantity' ? d.unit : null })} />}
-        </div>
-        {d.kind !== 'binary' && (
-          <>
-            <div className={`field${d.kind === 'quantity' ? '' : ' full'}`}>
-              <label htmlFor="wh-target">{d.kind === 'duration' ? 'Meta (minutos por día)' : d.kind === 'frequency' ? `Meta (veces por ${weeklyFreq ? 'semana' : 'día'})` : 'Meta por día'}</label>
-              <input id="wh-target" inputMode="decimal" value={target} placeholder={d.kind === 'duration' ? '20' : '3'} onChange={(e) => setTarget(e.target.value)} />
-            </div>
-            {d.kind === 'quantity' && (
-              <div className="field">
-                <label htmlFor="wh-unit">Unidad</label>
-                <input id="wh-unit" value={d.unit ?? ''} maxLength={20} placeholder="vasos, páginas…" onChange={(e) => set({ unit: txt(e.target.value) })} />
-              </div>
-            )}
-          </>
-        )}
-
-        <div className="field full">
-          <span className="lab">Calendario</span>
-          <Seg small options={[['days', 'Días fijos'], ['weekly', 'Flexible en la semana']] as Array<[ScheduleKind, string]>} value={d.schedule} onChange={(schedule) => set({ schedule })} />
-          {d.schedule === 'days' ? (
-            <div className="daypick" role="group" aria-label="Días de la semana">
-              {DAY_LETTER.map((l, i) => <button key={i} aria-pressed={d.days.includes(i)} aria-label={DAY_SHORT[i]} onClick={() => toggleDay(i)}>{l}</button>)}
-            </div>
-          ) : weeklyFreq ? (
-            <small>Sumás cada vez que lo hacés; la meta es el total de la semana.</small>
-          ) : (
-            <div className="stepper">
-              <button aria-label="Un día menos" disabled={(d.quota ?? 3) <= 1} onClick={() => set({ quota: Math.max(1, (d.quota ?? 3) - 1) })}>−</button>
-              <b>{plural(d.quota ?? 3, 'día', 'días')} por semana</b>
-              <button aria-label="Un día más" disabled={(d.quota ?? 3) >= 7} onClick={() => set({ quota: Math.min(7, (d.quota ?? 3) + 1) })}>+</button>
-            </div>
-          )}
-        </div>
-
-        <div className="field full">
-          <label htmlFor="wh-cue">Señal <i>(cuándo, o después de qué)</i></label>
-          <input id="wh-cue" value={d.cue ?? ''} maxLength={200} placeholder="Ej.: después de almorzar" onChange={(e) => set({ cue: txt(e.target.value) })} />
-        </div>
-        <div className="field full">
-          <label htmlFor="wh-min">Versión mínima <i>(lo que hacés en un día difícil)</i></label>
-          <input id="wh-min" value={d.minimum ?? ''} maxLength={200} placeholder="Ej.: caminar 5 minutos" onChange={(e) => set({ minimum: txt(e.target.value) })} />
-          <small>Cuenta como práctica parcial, no como la meta completa.</small>
-        </div>
+        <HabitShape d={d} set={set} target={target} setTarget={setTarget} lockKind={lockKind} />
 
         {mode !== 'template' && (more ? (
           <>

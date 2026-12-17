@@ -96,7 +96,11 @@ function suggested(a: Assessment | undefined, templates: HabitTemplate[], habits
 
 // ── cambios sobre un hábito ─────────────────────────────────────────────────
 
-const same = (a: object, b: object): boolean => JSON.stringify(a) === JSON.stringify(b);
+/** Mismos campos con los mismos valores, sin importar el orden de las claves (lo guardado en la base vuelve en otro orden). */
+const same = (a: object, b: object): boolean => {
+  const norm = (o: object): string => JSON.stringify(Object.entries(o).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)));
+  return norm(a) === norm(b);
+};
 const defined = <T extends object>(o: T): Partial<T> => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
 
 /** Un cambio de meta, calendario o señal rige hacia adelante: lo ya registrado no se toca. */
@@ -691,7 +695,7 @@ export function createCoachWellnessRouter(repo: TrainingRepository, w: WellnessR
     const today = localNow().date;
     const board = await challengeBoard(repo, w, today);
     return {
-      today, dimensions: DIMENSIONS, ideas: PRACTICE_IDEAS, min_group: MIN_GROUP,
+      today, guide: board.guide, dimensions: DIMENSIONS, ideas: PRACTICE_IDEAS, min_group: MIN_GROUP,
       challenges: board.items.map((b) => ({
         ...b.c, phase: b.phase, end_on: endOn(b.c), time: b.phase === 'active' || b.phase === 'finished' ? timeOf(b.c, today) : null,
         enrolled: b.participants.length, left: b.enrollments.filter((e) => e.status === 'left').length,
@@ -731,7 +735,11 @@ export function createCoachWellnessRouter(repo: TrainingRepository, w: WellnessR
     const next = challengeFields(ChallengeInput.parse(req.body));
     const today = localNow().date;
     if (locked(c, await participantsOf(c.id), today)) {
-      const fixed = (x: Pick<Challenge, 'dimension' | 'habit_name' | 'habit' | 'start_on' | 'days'>) => JSON.stringify([x.dimension, x.habit_name, x.habit, x.start_on, x.days]);
+      // Campo por campo: el orden de las claves de un objeto guardado no es el mismo que el de uno recién armado.
+      const fixed = (x: Pick<Challenge, 'dimension' | 'habit_name' | 'habit' | 'start_on' | 'days'>) => {
+        const h = x.habit;
+        return JSON.stringify([x.dimension, x.habit_name, x.start_on, x.days, h.kind, h.target, h.unit, h.schedule, h.days, h.quota, h.action, h.cue, h.minimum, h.if_then, h.environment]);
+      };
       if (fixed(next) !== fixed(c)) {
         fail(res, 400, 'INVALID_INPUT', 'Ya hay inscriptos o la práctica empezó: el objetivo, la frecuencia y las fechas no se cambian. Si hay un error, avisales con un mensaje.');
         return;

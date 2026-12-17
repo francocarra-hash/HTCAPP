@@ -508,6 +508,20 @@ async function withChallenge(over: object = {}) {
   return { ...s, self, id, publish, ch, shift, created };
 }
 
+test('guardar un hábito sin tocar la meta no abre una versión nueva, aunque la base devuelva las claves en otro orden', async () => {
+  const { me, w } = await setup();
+  const id = (await me().post('/habits', WALK)).body.habits[0].id as string;
+  const h = (await w.getHabit(id))!;
+  h.start_on = addDays(TODAY, -10);
+  h.versions = h.versions.map((v) => ({ ...(Object.fromEntries(Object.entries(v).reverse()) as typeof v), from: addDays(TODAY, -10) }));
+  await w.saveHabit(h);
+  const same = (await me().patch(`/habits/${id}`, { ...WALK, purpose: 'Moverme más en el día' })).body.habits[0];
+  expect(same).toMatchObject({ purpose: 'Moverme más en el día' });
+  expect(same.versions).toHaveLength(1);
+  const changed = (await me().patch(`/habits/${id}`, { ...WALK, target: 30 })).body.habits[0];
+  expect(changed.versions).toHaveLength(2);
+});
+
 describe('el profe también practica (Mi Wellness)', () => {
   test('crea y registra hábitos propios, aparte de los alumnos y sin tocar sus datos', async () => {
     const { me, pro, a, coach } = await setup();
@@ -554,12 +568,15 @@ describe('prácticas colectivas: gestión del profe', () => {
   });
 
   test('con inscriptos no se cambia el objetivo ni las fechas; los textos y los mensajes sí', async () => {
-    const { pro, me, id, publish, ch } = await withChallenge({ start_on: addDays(TODAY, 5) });
+    const { pro, me, id, publish, ch, w } = await withChallenge({ start_on: addDays(TODAY, 5) });
     await publish();
     await me().post(`/challenges/${id}/enroll`);
     const bad = await pro.put(`/challenges/${id}`, { ...MINDFUL, start_on: addDays(TODAY, 5), target: 10 });
     expect(bad.status).toBe(400);
     expect(bad.body.message).toMatch(/no se cambian/);
+    // La base devuelve las claves del hábito en otro orden: eso no es un cambio de objetivo.
+    const stored = (await w.getChallenge(id))!;
+    await w.saveChallenge({ ...stored, habit: Object.fromEntries(Object.entries(stored.habit).reverse()) as typeof stored.habit });
     const ok = await pro.put(`/challenges/${id}`, { ...MINDFUL, start_on: addDays(TODAY, 5), description: 'Un momento para empezar el día.' });
     expect(ok.body.challenges[0]).toMatchObject({ description: 'Un momento para empezar el día.', locked: true });
     await pro.post(`/challenges/${id}/messages`, { text: 'Observá tu atención sin intentar controlar cada pensamiento.' });

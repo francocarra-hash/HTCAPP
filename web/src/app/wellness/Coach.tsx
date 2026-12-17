@@ -9,10 +9,12 @@ import { ReactNode, useCallback, useEffect, useState } from 'react';
 import { ApiError } from '../../api';
 import { firstName, longDate } from '../data';
 import { ask } from '../dialog';
-import { Enter, Icon, Sheet, Skeleton, TopHeader } from '../ui';
+import { Enter, Icon, Seg, Sheet, Skeleton, TopHeader } from '../ui';
 import {
-  Change, CoachDetail, CoachHabit, CoachPanel, CoachRow, Dimension, DimensionId, Review, Template, wellnessCoachApi,
+  Change, CoachDetail, CoachHabit, CoachPanel, CoachRow, Dimension, DimensionId, Review, Template, WellnessApiContext, wellnessCoachApi, wellnessSelfApi,
 } from './api';
+import { PracticesAdmin } from './Practices';
+import { useWellness, WellnessTab } from './Student';
 import {
   changeLines, dimLabel, Draft, draftFromHabit, draftFromTemplate, emptyDraft, goalText, HABIT_STATUS, HabitEditor, LibrarySheet,
   scheduleText, WeekDots, weekRange, weekText,
@@ -36,6 +38,19 @@ export function useWellnessPending(): [number, () => void] {
 // ── panel ───────────────────────────────────────────────────────────────────
 
 type Filter = 'todos' | 'revisar' | 'propuestas' | 'activos';
+/** Las tres caras de Wellness para el profe, sin cambiar de cuenta. */
+type Area = 'mio' | 'supervision' | 'practicas';
+const AREA_KEY = 'autonom-wellness-area';
+
+/** Mi Wellness: el profe usa las mismas pantallas que un alumno, con sus propios datos aparte. */
+function MyWellness({ toast }: { toast: Toast }) {
+  const [state, setState, error, reload] = useWellness(true, wellnessSelfApi);
+  return (
+    <WellnessApiContext.Provider value={wellnessSelfApi}>
+      <div className="wmine"><WellnessTab state={state} onState={setState} error={error} reload={reload} toast={toast} /></div>
+    </WellnessApiContext.Provider>
+  );
+}
 
 function rowState(s: CoachRow): { text: string; todo: boolean } {
   if (s.review_pending) return { text: 'Revisar', todo: true };
@@ -58,6 +73,12 @@ export function WellnessCoach({ right, toast, onBack, initial, onChanged }: {
   const [panel, setPanel] = useState<CoachPanel | null>(null);
   const [error, setError] = useState('');
   const [sel, setSel] = useState<string | null>(initial ?? null);
+  const [area, setAreaState] = useState<Area>(() => {
+    let last: string | null = null;
+    try { last = localStorage.getItem(AREA_KEY); } catch { /* sin almacenamiento */ }
+    return !initial && (last === 'mio' || last === 'practicas') ? last : 'supervision';
+  });
+  const setArea = (a: Area) => { setAreaState(a); try { localStorage.setItem(AREA_KEY, a); } catch { /* sin almacenamiento */ } };
   const [filter, setFilter] = useState<Filter>('todos');
   const [q, setQ] = useState('');
   const [library, setLibrary] = useState(false);
@@ -82,9 +103,12 @@ export function WellnessCoach({ right, toast, onBack, initial, onChanged }: {
   return (
     <>
       <TopHeader title="Wellness" onBack={onBack} right={right} />
-      {error ? <p className="empty">No se pudo cargar: {error} <button className="wlink" onClick={load}>Reintentar</button></p> : !panel ? <Skeleton /> : (
+      <Seg options={[['mio', 'Mi Wellness'], ['supervision', 'Supervisión'], ['practicas', 'Prácticas']]} value={area} onChange={setArea} />
+      {area === 'mio' ? <MyWellness toast={toast} />
+        : area === 'practicas' ? <PracticesAdmin toast={toast} onParticipate={() => setArea('mio')} />
+        : error ? <p className="empty">No se pudo cargar: {error} <button className="wlink" onClick={load}>Reintentar</button></p> : !panel ? <Skeleton /> : (
         <Enter>
-          <p className="hint" style={{ marginTop: 4 }}>Acá aparece sólo lo que cada alumno decidió compartir con vos.</p>
+          <p className="hint" style={{ marginTop: 12 }}>Acá aparece sólo lo que cada alumno decidió compartir con vos.</p>
           <div className="field full" style={{ marginTop: 10 }}>
             <input aria-label="Buscar alumno" type="search" placeholder="Buscar alumno" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>

@@ -10,27 +10,28 @@ import { cap, longDate } from '../data';
 import { ask } from '../dialog';
 import { Icon, Seg, Sheet, Skeleton } from '../ui';
 import {
-  Answer, Change, DayView, Dimension, DimensionId, Habit, HabitStatus, LogInput, Reflection, Review, Template, wellnessApi, WellnessState,
+  Answer, Change, DayView, Dimension, DimensionId, Habit, HabitStatus, LogInput, Reflection, Review, Template, useWellnessApi, wellnessApi, WellnessApi, WellnessState,
 } from './api';
+import { collectiveNotes, CollectiveView } from './Collective';
 import {
   AdherenceLine, dayValueText, DayMark, dimLabel, Draft, draftFromHabit, draftFromTemplate, emptyDraft, goalText, HABIT_STATUS, HabitEditor,
   Legend, LogSheet, Scale, scheduleText, STATUS_LABEL, WeekDots, weekRange, weekText, changeLines, clean, LibrarySheet,
 } from './parts';
 
-type View = 'hoy' | 'habitos' | 'progreso' | 'reflexion';
+type View = 'hoy' | 'habitos' | 'progreso' | 'reflexion' | 'juntos';
 const SKIP_KEY = 'autonom-wellness-omitido';
 const BARRIERS: Array<[string, string]> = [['tiempo', 'Tiempo'], ['entorno', 'Entorno'], ['olvido', 'Olvido'], ['otra', 'Otra']];
 const stored = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
 const store = (k: string, v: string): void => { try { localStorage.setItem(k, v); } catch { /* sin almacenamiento */ } };
 
 /** Estado de Wellness del alumno: se pide una vez al entrar (también alimenta el aviso de la pestaña). */
-export function useWellness(enabled: boolean): [WellnessState | null, (s: WellnessState) => void, string | null, () => void] {
+export function useWellness(enabled: boolean, api: WellnessApi = wellnessApi): [WellnessState | null, (s: WellnessState) => void, string | null, () => void] {
   const [state, setState] = useState<WellnessState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(() => {
     setError(null);
-    wellnessApi.state().then(setState).catch((e: Error) => setError(e.message));
-  }, []);
+    api.state().then(setState).catch((e: Error) => setError(e.message));
+  }, [api]);
   useEffect(() => { if (enabled) load(); }, [enabled, load]);
   return [state, setState, error, load];
 }
@@ -44,10 +45,11 @@ type EditorState =
 export function WellnessTab({ state, onState, error, reload, toast }: {
   state: WellnessState | null; onState: (s: WellnessState) => void; error: string | null; reload: () => void; toast: (m: string) => void;
 }) {
+  const api = useWellnessApi();
   const [view, setView] = useState<View>('hoy');
   const [quiz, setQuiz] = useState(false);
   const [result, setResult] = useState(false);
-  const [skipped, setSkipped] = useState(() => stored(SKIP_KEY) === '1');
+  const [skippedNow, setSkipped] = useState(false);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [library, setLibrary] = useState(false);
   const [detail, setDetail] = useState<string | null>(null);
@@ -59,11 +61,16 @@ export function WellnessTab({ state, onState, error, reload, toast }: {
   if (!state) return <Skeleton />;
 
   const dims = state.dimensions;
+  /** El profe en su espacio personal: mismas herramientas, sin nada de «compartir con el profe». */
+  const self = Boolean(state.self);
+  const mode = self ? 'coach' : 'student';
+  const skipKey = self ? `${SKIP_KEY}-profe` : SKIP_KEY;
+  const skipped = skippedNow || stored(skipKey) === '1';
   const byId = (id: string | null) => state.habits.find((h) => h.id === id);
   /** Aplica un cambio: sólo si el servidor lo guardó se actualiza la pantalla. */
   const run = async (fn: () => Promise<WellnessState>, ok?: string): Promise<void> => { onState(await fn()); if (ok) toast(ok); };
   const setStatus = async (h: Habit, status: HabitStatus, ok: string) => {
-    try { await run(() => wellnessApi.setStatus(h.id, status), ok); } catch (e) { toast((e as ApiError).message); }
+    try { await run(() => api.setStatus(h.id, status), ok); } catch (e) { toast((e as ApiError).message); }
   };
   const newHabit = (draft: Draft) => {
     const active = state.habits.filter((h) => h.status === 'active').length;
@@ -76,40 +83,40 @@ export function WellnessTab({ state, onState, error, reload, toast }: {
     <>
       {library && <LibrarySheet templates={state.templates} dimensions={dims} priorities={state.assessment?.priorities ?? []} onPick={(t) => newHabit(draftFromTemplate(t))} onFree={() => newHabit(emptyDraft())} onClose={() => setLibrary(false)} />}
       {editor?.kind === 'new' && (
-        <HabitEditor title="Nuevo hábito" initial={editor.draft} dimensions={dims} mode="student" submit="Activar hábito" onClose={() => setEditor(null)}
-          onSave={async (d) => { await run(() => wellnessApi.createHabit(d), 'Hábito activado'); setEditor(null); setResult(false); setView('hoy'); }} />
+        <HabitEditor title="Nuevo hábito" initial={editor.draft} dimensions={dims} mode={mode} submit="Activar hábito" onClose={() => setEditor(null)}
+          onSave={async (d) => { await run(() => api.createHabit(d), 'Hábito activado'); setEditor(null); setResult(false); setView('hoy'); }} />
       )}
       {editor?.kind === 'edit' && (
-        <HabitEditor title="Ajustar hábito" initial={draftFromHabit(editor.habit)} dimensions={dims} mode="student" submit="Guardar cambios" lockKind onClose={() => setEditor(null)}
+        <HabitEditor title="Ajustar hábito" initial={draftFromHabit(editor.habit)} dimensions={dims} mode={mode} submit="Guardar cambios" lockKind onClose={() => setEditor(null)}
           note={editor.habit.status === 'active' && <p className="hint" style={{ marginTop: -6 }}>Los cambios de meta o de días valen de acá en adelante: lo que ya registraste queda como está.</p>}
-          onSave={async ({ kind: _k, id: _i, template_id: _t, draft: _d, ...d }) => { await run(() => wellnessApi.updateHabit(editor.habit.id, d), 'Cambios guardados'); setEditor(null); }} />
+          onSave={async ({ kind: _k, id: _i, template_id: _t, draft: _d, ...d }) => { await run(() => api.updateHabit(editor.habit.id, d), 'Cambios guardados'); setEditor(null); }} />
       )}
       {editor?.kind === 'accept' && (
-        <HabitEditor title="Propuesta de tu profe" initial={draftFromHabit(editor.habit)} dimensions={dims} mode="student" submit="Aceptar y activar" lockKind onClose={() => setEditor(null)}
+        <HabitEditor title="Propuesta de tu profe" initial={draftFromHabit(editor.habit)} dimensions={dims} mode={mode} submit="Aceptar y activar" lockKind onClose={() => setEditor(null)}
           note={<p className="hint" style={{ marginTop: -6 }}>Podés cambiar lo que quieras antes de activarlo. Es tu hábito.</p>}
           onSave={async ({ kind: _k, id: _i, template_id: _t, draft: _d, ...d }) => {
-            await wellnessApi.updateHabit(editor.habit.id, d);
-            await run(() => wellnessApi.setStatus(editor.habit.id, 'active'), 'Hábito activado');
+            await api.updateHabit(editor.habit.id, d);
+            await run(() => api.setStatus(editor.habit.id, 'active'), 'Hábito activado');
             setEditor(null); setDetail(null);
           }} />
       )}
       {editor?.kind === 'modify' && (
-        <HabitEditor title="Modificar la propuesta" initial={{ ...draftFromHabit(editor.habit), ...clean(editor.review.proposal?.change) }} dimensions={dims} mode="student" submit="Aplicar así" lockKind onClose={() => setEditor(null)}
+        <HabitEditor title="Modificar la propuesta" initial={{ ...draftFromHabit(editor.habit), ...clean(editor.review.proposal?.change) }} dimensions={dims} mode={mode} submit="Aplicar así" lockKind onClose={() => setEditor(null)}
           note={<p className="hint" style={{ marginTop: -6 }}>Partís de lo que propuso {editor.review.author}. Dejalo como te sirva.</p>}
           onSave={async (d) => {
             const change: Change = { target: d.target, unit: d.unit, schedule: d.schedule, days: d.days, quota: d.quota, action: d.action, cue: d.cue, minimum: d.minimum, if_then: d.if_then, environment: d.environment };
-            await run(() => wellnessApi.decide(editor.review.id, 'modified', change), 'Ajuste aplicado');
+            await run(() => api.decide(editor.review.id, 'modified', change), 'Ajuste aplicado');
             setEditor(null);
           }} />
       )}
       {detail && byId(detail) && (
-        <HabitDetail habit={byId(detail)!} dimensions={dims} today={state.today} coach={state.coach.name} onClose={() => setDetail(null)}
+        <HabitDetail habit={byId(detail)!} dimensions={dims} today={state.today} coach={state.coach.name} self={self} onClose={() => setDetail(null)}
           onEdit={(h) => setEditor({ kind: h.status === 'proposed' ? 'accept' : 'edit', habit: h })}
           onHistory={(h) => { setDetail(null); setFocus(h.id); setView('progreso'); }}
           onStatus={setStatus}
           onDelete={async (h) => {
             if (!(await ask({ title: `¿Borrar «${h.name}»?`, body: 'Se borra con todos sus registros. No se puede deshacer.', confirm: 'Borrar', danger: true }))) return;
-            try { await run(() => wellnessApi.deleteHabit(h.id), 'Hábito borrado'); setDetail(null); } catch (e) { toast((e as ApiError).message); }
+            try { await run(() => api.deleteHabit(h.id), 'Hábito borrado'); setDetail(null); } catch (e) { toast((e as ApiError).message); }
           }} />
       )}
       {log && byId(log.id) && (() => {
@@ -117,8 +124,8 @@ export function WellnessTab({ state, onState, error, reload, toast }: {
         const day = h.weeks.flatMap((w) => w.days).find((d) => d.date === log.date) ?? h.today;
         return (
           <LogSheet habit={h} day={day} today={state.today} onClose={() => setLog(null)}
-            onLog={(b) => run(() => wellnessApi.log(h.id, log.date, b), 'Guardado')}
-            onUndo={() => run(() => wellnessApi.unlog(h.id, log.date), 'Registro deshecho')} />
+            onLog={(b) => run(() => api.log(h.id, log.date, b), 'Guardado')}
+            onUndo={() => run(() => api.unlog(h.id, log.date), 'Registro deshecho')} />
         );
       })()}
     </>
@@ -127,7 +134,7 @@ export function WellnessTab({ state, onState, error, reload, toast }: {
   if (quiz) {
     return (
       <Questionnaire state={state} onClose={() => setQuiz(false)}
-        onSave={async (b) => { await run(() => wellnessApi.saveAssessment(b), b.complete ? undefined : 'Guardado para seguir después'); setQuiz(false); if (b.complete) setResult(true); }} />
+        onSave={async (b) => { await run(() => api.saveAssessment(b), b.complete ? undefined : 'Guardado para seguir después'); setQuiz(false); if (b.complete) setResult(true); }} />
     );
   }
   if (result) {
@@ -144,15 +151,17 @@ export function WellnessTab({ state, onState, error, reload, toast }: {
       <div className="wintro">
         <span className="wintro-ic" aria-hidden="true">{Icon.leaf}</span>
         <h2>Construí hábitos que puedas sostener</h2>
-        <p>Wellness acompaña tu entrenamiento con lo que hacés el resto del día: dormir, comer, moverte, parar. Vos elegís qué trabajar y a qué ritmo.</p>
+        <p>{self
+          ? 'Las mismas herramientas que usan tus alumnos, para tu propia práctica. Lo que registres acá es tuyo: no se mezcla con sus datos ni lo ve nadie más.'
+          : 'Wellness acompaña tu entrenamiento con lo que hacés el resto del día: dormir, comer, moverte, parar. Vos elegís qué trabajar y a qué ritmo.'}</p>
         <ul>
           <li>Unas preguntas cortas para ver por dónde empezar. Podés saltear las que quieras.</li>
           <li>Diseñás uno o dos hábitos concretos, con una versión mínima para los días difíciles.</li>
-          <li>Una vez por semana mirás cómo te fue y, si querés, lo compartís con {state.coach.name}.</li>
+          <li>{self ? 'Una vez por semana mirás cómo te fue y decidís qué mantener o ajustar.' : `Una vez por semana mirás cómo te fue y, si querés, lo compartís con ${state.coach.name}.`}</li>
         </ul>
         <div className="wstack">
           <button className="btn primary wide" onClick={() => setQuiz(true)}>Empezar</button>
-          <button className="btn ghost wide" onClick={() => { store(SKIP_KEY, '1'); setSkipped(true); }}>Omitir por ahora</button>
+          <button className="btn ghost wide" onClick={() => { store(skipKey, '1'); setSkipped(true); }}>Omitir por ahora</button>
         </div>
       </div>
     );
@@ -160,11 +169,11 @@ export function WellnessTab({ state, onState, error, reload, toast }: {
 
   return (
     <>
-      <Seg options={[['hoy', 'Hoy'], ['habitos', 'Hábitos'], ['progreso', 'Progreso'], ['reflexion', 'Reflexión']]} value={view} onChange={setView} small />
+      <Seg options={[['hoy', 'Hoy'], ['habitos', 'Hábitos'], ['progreso', 'Progreso'], ['reflexion', 'Reflexión'], ['juntos', 'Juntos']]} value={view} onChange={setView} small />
       <div className="wview" key={view}>
         {view === 'hoy' && (
           <TodayView state={state} onState={onState} toast={toast} onOpenLog={(h) => setLog({ id: h.id, date: state.today })} onDetail={(h) => setDetail(h.id)}
-            onNew={() => setLibrary(true)} onQuiz={() => setQuiz(true)} onReviews={() => setView('reflexion')} onIntegrate={(h) => setStatus(h, 'integrated', 'Hábito integrado')} />
+            onNew={() => setLibrary(true)} onQuiz={() => setQuiz(true)} onReviews={() => setView('reflexion')} onJuntos={() => setView('juntos')} onIntegrate={(h) => setStatus(h, 'integrated', 'Hábito integrado')} />
         )}
         {view === 'habitos' && (
           <HabitsView state={state} onDetail={(h) => setDetail(h.id)} onLibrary={() => setLibrary(true)} onFree={() => newHabit(emptyDraft())} onQuiz={() => setQuiz(true)} />
@@ -177,6 +186,9 @@ export function WellnessTab({ state, onState, error, reload, toast }: {
           <ReflectionView state={state} week={reflWeek ?? state.reflection_week} onWeek={setReflWeek} run={run} toast={toast}
             onModify={(review, habit) => setEditor({ kind: 'modify', habit, review })} />
         )}
+        {view === 'juntos' && (
+          <CollectiveView state={state} run={run} toast={toast} onLog={(h) => setLog({ id: h.id, date: state.today })} onAdapt={(h) => setEditor({ kind: 'edit', habit: h })} />
+        )}
       </div>
       {sheets}
     </>
@@ -186,16 +198,20 @@ export function WellnessTab({ state, onState, error, reload, toast }: {
 
 // ── Hoy ─────────────────────────────────────────────────────────────────────
 
-function TodayView({ state, onState, toast, onOpenLog, onDetail, onNew, onQuiz, onReviews, onIntegrate }: {
+function TodayView({ state, onState, toast, onOpenLog, onDetail, onNew, onQuiz, onReviews, onJuntos, onIntegrate }: {
   state: WellnessState; onState: (s: WellnessState) => void; toast: (m: string) => void; onOpenLog: (h: Habit) => void; onDetail: (h: Habit) => void;
-  onNew: () => void; onQuiz: () => void; onReviews: () => void; onIntegrate: (h: Habit) => void;
+  onNew: () => void; onQuiz: () => void; onReviews: () => void; onJuntos: () => void; onIntegrate: (h: Habit) => void;
 }) {
+  const api = useWellnessApi();
+  const together = collectiveNotes(state);
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [failed, setFailed] = useState<Record<string, LogInput>>({});
   const [kept, setKept] = useState<string[]>(() => (stored('autonom-wellness-sigo') ?? '').split(',').filter(Boolean));
   const active = state.habits.filter((h) => h.status === 'active');
   const list = active.filter((h) => h.today.scheduled);
-  const off = active.filter((h) => !h.today.scheduled);
+  const off = active.filter((h) => !h.today.scheduled && h.start_on <= state.today);
+  /** Hábitos que ya están listos pero arrancan más adelante (los de una práctica colectiva por empezar). */
+  const soon = active.filter((h) => h.start_on > state.today);
   const proposals = state.habits.filter((h) => h.status === 'proposed');
   const unread = state.reviews.filter((r) => !r.read_at || r.proposal_status === 'pending');
   const done = list.filter((h) => h.today.status === 'done').length;
@@ -205,14 +221,14 @@ function TodayView({ state, onState, toast, onOpenLog, onDetail, onNew, onQuiz, 
   const quick = async (h: Habit, body: LogInput) => {
     setBusy((b) => ({ ...b, [h.id]: true }));
     setFailed(({ [h.id]: _x, ...rest }) => rest);
-    try { onState(await wellnessApi.log(h.id, state.today, body)); }
+    try { onState(await api.log(h.id, state.today, body)); }
     catch { setFailed((f) => ({ ...f, [h.id]: body })); toast('No se pudo guardar. Tu registro quedó pendiente.'); }
     finally { setBusy((b) => ({ ...b, [h.id]: false })); }
   };
 
   return (
     <>
-      {(proposals.length > 0 || unread.length > 0) && (
+      {(proposals.length > 0 || unread.length > 0 || together.length > 0) && (
         <div className="wnotes">
           {proposals.map((h) => (
             <button key={h.id} className="wnote" onClick={() => onDetail(h)}>
@@ -224,6 +240,9 @@ function TodayView({ state, onState, toast, onOpenLog, onDetail, onNew, onQuiz, 
               <span><small>Devolución de {unread[0]!.author}</small><b>{unread.some((r) => r.proposal_status === 'pending') ? 'Tiene una propuesta para vos' : 'Sin leer'}</b></span>{Icon.chev}
             </button>
           )}
+          {together.map((n) => (
+            <button key={n.key} className="wnote" onClick={onJuntos}><span><small>{n.small}</small><b>{n.title}</b></span>{Icon.chev}</button>
+          ))}
         </div>
       )}
 
@@ -252,7 +271,7 @@ function TodayView({ state, onState, toast, onOpenLog, onDetail, onNew, onQuiz, 
               <div className={`wrow ${d.status}`} key={h.id}>
                 <button className="wrow-main" onClick={() => onOpenLog(h)} aria-label={`${h.name}: ${STATUS_LABEL[d.status]}. Abrir registro`}>
                   <DayMark status={d.status} />
-                  <span><b>{h.name}</b><small>{sub}</small></span>
+                  <span><b>{h.name}</b><small>{sub}{h.challenge ? ` · ${h.challenge.name}` : ''}</small></span>
                 </button>
                 {failed[h.id] ? <button className="btn sm danger" onClick={() => quick(h, failed[h.id]!)}>Reintentar</button>
                   : busy[h.id] ? <span className="wsaving">Guardando…</span>
@@ -266,6 +285,7 @@ function TodayView({ state, onState, toast, onOpenLog, onDetail, onNew, onQuiz, 
         </div>
       )}
       {off.length > 0 && <p className="hint" style={{ marginTop: 10 }}>Hoy no toca: {off.map((h) => h.name).join(', ')}.</p>}
+      {soon.map((h) => <p className="hint" key={h.id} style={{ marginTop: 10 }}>«{h.name}» empieza el {longDate(h.start_on)}.</p>)}
 
       {stable && (
         <div className="wrecog">
@@ -308,7 +328,7 @@ function HabitsView({ state, onDetail, onLibrary, onFree, onQuiz }: {
             <div className="wlist">
               {list.map((h) => (
                 <button className="wrow link" key={h.id} onClick={() => onDetail(h)}>
-                  <span><b>{h.name}</b><small>{goalText(h.current)} · {scheduleText(h.current)}{h.shared ? '' : ' · privado'}</small></span>{Icon.chev}
+                  <span><b>{h.name}</b><small>{goalText(h.current)} · {scheduleText(h.current)}{h.challenge ? ` · ${h.challenge.name}` : ''}{h.shared || state.self ? '' : ' · privado'}</small></span>{Icon.chev}
                 </button>
               ))}
             </div>
@@ -323,7 +343,7 @@ function HabitsView({ state, onDetail, onLibrary, onFree, onQuiz }: {
         <h2>Tu cuestionario</h2>
         {a?.completed_at ? (
           <>
-            <p className="hint">Versión {a.version} · {longDate(a.completed_at.slice(0, 10))} · {a.shared ? `compartido con ${state.coach.name}` : 'privado'}</p>
+            <p className="hint">Versión {a.version} · {longDate(a.completed_at.slice(0, 10))}{state.self ? '' : ` · ${a.shared ? `compartido con ${state.coach.name}` : 'privado'}`}</p>
             {a.priorities.length > 0 && <div className="wchips static">{a.priorities.map((p) => <span key={p}>{dimLabel(state.dimensions, p)}</span>)}</div>}
           </>
         ) : <p className="hint">{a ? 'Lo dejaste a medias: podés seguirlo cuando quieras.' : 'Unas preguntas cortas para elegir por dónde empezar.'}</p>}
@@ -333,15 +353,16 @@ function HabitsView({ state, onDetail, onLibrary, onFree, onQuiz }: {
   );
 }
 
-function HabitDetail({ habit: h, dimensions, today, coach, onClose, onEdit, onHistory, onStatus, onDelete }: {
-  habit: Habit; dimensions: Dimension[]; today: string; coach: string; onClose: () => void; onEdit: (h: Habit) => void; onHistory: (h: Habit) => void;
+function HabitDetail({ habit: h, dimensions, today, coach, self, onClose, onEdit, onHistory, onStatus, onDelete }: {
+  habit: Habit; dimensions: Dimension[]; today: string; coach: string; self: boolean; onClose: () => void; onEdit: (h: Habit) => void; onHistory: (h: Habit) => void;
   onStatus: (h: Habit, s: HabitStatus, ok: string) => Promise<void>; onDelete: (h: Habit) => void;
 }) {
   const v = h.current;
   const rows: Array<[string, string | null]> = [
     ['Propósito', h.purpose], ['Meta', `${goalText(v)} · ${scheduleText(v)}`], ['Señal', v.cue], ['Versión mínima', v.minimum],
     ['Si–entonces', v.if_then], ['Entorno', v.environment], ['Revisión', h.review_on && cap(longDate(h.review_on))],
-    ['Visibilidad', h.shared ? `Compartido con ${coach}` : 'Privado: sólo lo ves vos'],
+    ['Práctica colectiva', h.challenge?.name ?? null],
+    ['Visibilidad', self ? null : h.shared ? `Compartido con ${coach}` : 'Privado: sólo lo ves vos'],
   ];
   const archive = async () => {
     if (await ask({ title: `¿Archivar «${h.name}»?`, body: 'Deja de aparecer en Hoy. El historial se conserva y lo podés reactivar.', confirm: 'Archivar' })) await onStatus(h, 'archived', 'Hábito archivado');
@@ -477,6 +498,8 @@ function ReflectionView({ state, week, onWeek, run, toast, onModify }: {
   state: WellnessState; week: string; onWeek: (w: string) => void; run: (fn: () => Promise<WellnessState>, ok?: string) => Promise<void>;
   toast: (m: string) => void; onModify: (r: Review, h: Habit) => void;
 }) {
+  const api = useWellnessApi();
+  const self = Boolean(state.self);
   const saved = state.reflections.find((r) => r.week === week);
   const blank = { helped: '', barriers: [] as string[], barrier_other: '', habits: {} as Reflection['habits'], next: '' };
   const [f, setF] = useState(blank);
@@ -493,8 +516,8 @@ function ReflectionView({ state, week, onWeek, run, toast, onModify }: {
     if (share && !saved?.shared && !(await ask({ title: `¿Compartir con ${state.coach.name}?`, body: 'Va a poder leer esta reflexión y responderte. Una vez compartida no vuelve a ser privada.', confirm: 'Compartir' }))) return;
     setBusy(share ? 'share' : 'draft');
     try {
-      await run(() => wellnessApi.saveReflection(week, { helped: f.helped || null, barriers: f.barriers, barrier_other: f.barrier_other || null, habits: f.habits, next: f.next || null, share }),
-        share ? `Compartida con ${state.coach.name}` : 'Borrador guardado');
+      await run(() => api.saveReflection(week, { helped: f.helped || null, barriers: f.barriers, barrier_other: f.barrier_other || null, habits: f.habits, next: f.next || null, share }),
+        share ? `Compartida con ${state.coach.name}` : self ? 'Reflexión guardada' : 'Borrador guardado');
     } catch (e) { toast(`${(e as ApiError).message || 'No se pudo guardar.'} Lo que escribiste sigue acá.`); }
     finally { setBusy(''); }
   };
@@ -509,7 +532,7 @@ function ReflectionView({ state, week, onWeek, run, toast, onModify }: {
         </section>
       )}
 
-      <div className="card-h" style={{ marginTop: 20 }}><h2>Reflexión semanal</h2><span className="mini">{saved?.shared ? 'Compartida' : saved ? 'Borrador privado' : 'Sin empezar'}</span></div>
+      <div className="card-h" style={{ marginTop: 20 }}><h2>Reflexión semanal</h2><span className="mini">{saved?.shared ? 'Compartida' : saved ? (self ? 'Guardada' : 'Borrador privado') : 'Sin empezar'}</span></div>
       <Seg small options={[[prevWeek, 'Semana pasada'], [state.week, 'Esta semana'], ...others.slice(-1).map((r) => [r.week, weekRange(r.week)] as [string, string])]} value={week} onChange={onWeek} />
       <p className="hint">Semana del {weekRange(week)}. Es para vos: no hay respuestas correctas y podés dejar en blanco lo que quieras.</p>
 
@@ -536,7 +559,7 @@ function ReflectionView({ state, week, onWeek, run, toast, onModify }: {
           <Scale label={`Dificultad de ${h.name}`} low="Muy fácil" high="Muy difícil" value={f.habits[h.id]?.difficulty ?? null} onChange={(v) => rate(h.id, 'difficulty', v)} />
           <div className="label" style={{ marginTop: 12 }}>¿Qué tan útil lo sentís?</div>
           <Scale label={`Utilidad de ${h.name}`} low="Nada útil" high="Muy útil" value={f.habits[h.id]?.utility ?? null} onChange={(v) => rate(h.id, 'utility', v)} />
-          {!h.shared && <p className="hint wpriv">{Icon.lock} Hábito privado: aunque compartas la reflexión, esto no le llega a {state.coach.name}.</p>}
+          {!h.shared && !self && <p className="hint wpriv">{Icon.lock} Hábito privado: aunque compartas la reflexión, esto no le llega a {state.coach.name}.</p>}
         </section>
       ))}
 
@@ -547,8 +570,8 @@ function ReflectionView({ state, week, onWeek, run, toast, onModify }: {
         </div>
       </div>
       <div className="actions">
-        <button className="btn" disabled={Boolean(busy)} onClick={() => save(false)}>{busy === 'draft' ? 'Guardando…' : saved?.shared ? 'Guardar cambios' : 'Guardar borrador'}</button>
-        {!saved?.shared && <button className="btn primary" disabled={Boolean(busy)} onClick={() => save(true)}>{busy === 'share' ? 'Compartiendo…' : `Compartir con ${state.coach.name}`}</button>}
+        <button className="btn" disabled={Boolean(busy)} onClick={() => save(false)}>{busy === 'draft' ? 'Guardando…' : saved?.shared ? 'Guardar cambios' : self ? 'Guardar reflexión' : 'Guardar borrador'}</button>
+        {!saved?.shared && !self && <button className="btn primary" disabled={Boolean(busy)} onClick={() => save(true)}>{busy === 'share' ? 'Compartiendo…' : `Compartir con ${state.coach.name}`}</button>}
       </div>
       {saved?.shared && saved.shared_at && <p className="hint">Compartida el {longDate(saved.shared_at.slice(0, 10))}.</p>}
     </>
@@ -558,11 +581,12 @@ function ReflectionView({ state, week, onWeek, run, toast, onModify }: {
 function ReviewCard({ review: r, state, run, toast, onModify }: {
   review: Review; state: WellnessState; run: (fn: () => Promise<WellnessState>, ok?: string) => Promise<void>; toast: (m: string) => void; onModify: (r: Review, h: Habit) => void;
 }) {
+  const api = useWellnessApi();
   const [open, setOpen] = useState(!r.read_at || r.proposal_status === 'pending');
   const habit = state.habits.find((h) => h.id === r.proposal?.habit_id);
-  useEffect(() => { if (open && !r.read_at) void wellnessApi.readReview(r.id).then((s) => run(async () => s)).catch(() => undefined); }, [open, r.id, r.read_at]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open && !r.read_at) void api.readReview(r.id).then((s) => run(async () => s)).catch(() => undefined); }, [open, r.id, r.read_at]); // eslint-disable-line react-hooks/exhaustive-deps
   const decide = async (d: 'accepted' | 'rejected') => {
-    try { await run(() => wellnessApi.decide(r.id, d), d === 'accepted' ? 'Propuesta aceptada' : 'Propuesta rechazada'); } catch (e) { toast((e as ApiError).message); }
+    try { await run(() => api.decide(r.id, d), d === 'accepted' ? 'Propuesta aceptada' : 'Propuesta rechazada'); } catch (e) { toast((e as ApiError).message); }
   };
   const STATUS = { pending: 'Esperando tu respuesta', accepted: 'Aceptada', modified: 'La ajustaste a tu manera', rejected: 'Rechazada' } as const;
   return (
@@ -666,10 +690,12 @@ function Questionnaire({ state, onSave, onClose }: {
               <div className="field full"><label htmlFor="wq-1">¿Qué te gustaría cambiar primero?</label><textarea id="wq-1" rows={2} maxLength={500} value={text.change_first} onChange={(e) => setText({ ...text, change_first: e.target.value })} /></div>
               <div className="field full"><label htmlFor="wq-2">¿Qué te dificulta hacerlo?</label><textarea id="wq-2" rows={2} maxLength={500} value={text.obstacles} onChange={(e) => setText({ ...text, obstacles: e.target.value })} /></div>
               <div className="field full"><label htmlFor="wq-3">¿Cuánto tiempo real podés dedicar?</label><input id="wq-3" maxLength={200} placeholder="Ej.: 15 minutos por día" value={text.time_available} onChange={(e) => setText({ ...text, time_available: e.target.value })} /></div>
-              <label className="wcheck field full">
-                <input type="checkbox" checked={shared} onChange={(e) => setShared(e.target.checked)} />
-                <span><b>Compartir mis respuestas con {state.coach.name}</b><small>Si no, quedan sólo para vos. Lo podés cambiar después.</small></span>
-              </label>
+              {!state.self && (
+                <label className="wcheck field full">
+                  <input type="checkbox" checked={shared} onChange={(e) => setShared(e.target.checked)} />
+                  <span><b>Compartir mis respuestas con {state.coach.name}</b><small>Si no, quedan sólo para vos. Lo podés cambiar después.</small></span>
+                </label>
+              )}
             </div>
           </>
         )}
