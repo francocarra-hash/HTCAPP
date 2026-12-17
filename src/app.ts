@@ -19,7 +19,9 @@ import { authEnabled } from './api/auth';
 import { createAuthRouter, createStudentRouter, createTrainingRouter } from './api/router-training';
 import { createSocialRouter } from './api/router-social';
 import { createCalendarRouter } from './api/router-calendar';
-import { scheduleBackups } from './training/backup';
+import { createCoachWellnessRouter, createStudentWellnessRouter } from './api/router-wellness';
+import { InMemoryWellnessRepository, PgWellnessRepository } from './wellness/repository';
+import { registerBackupSection, scheduleBackups } from './training/backup';
 import { InMemoryTrainingRepository, PgTrainingRepository } from './training/repository';
 
 const CANONICAL_DIR = process.env.HTC_CANONICAL_DIR ?? path.join(__dirname, '..', 'canonical');
@@ -73,6 +75,11 @@ async function main(): Promise<void> {
   // el router v2, que tiene su propio /login de un solo usuario.
   const trainingRepo = pool ? new PgTrainingRepository(pool) : new InMemoryTrainingRepository();
   app.use('/api', createAuthRouter(trainingRepo));
+  // Wellness va antes: sus rutas viven debajo de /api/training y /api/me.
+  const wellnessRepo = pool ? new PgWellnessRepository(pool) : new InMemoryWellnessRepository();
+  registerBackupSection('wellness', () => wellnessRepo.dump());
+  app.use('/api/training/wellness', createCoachWellnessRouter(trainingRepo, wellnessRepo));
+  app.use('/api/me/wellness', createStudentWellnessRouter(trainingRepo, wellnessRepo));
   app.use('/api/training', createTrainingRouter(trainingRepo));
   app.use('/api/me', createStudentRouter(trainingRepo));
   app.use('/api/social', createSocialRouter(trainingRepo));

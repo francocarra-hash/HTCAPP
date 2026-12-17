@@ -24,6 +24,12 @@ function routineOf(s: StoredSession, students: Map<string, Student>): Routine {
   return routineFromParsed(parseBody(s.body, people));
 }
 
+/** Otros módulos (Wellness) suman su parte a la copia sin que este archivo los conozca. */
+const sections = new Map<string, () => Promise<unknown>>();
+export function registerBackupSection(name: string, dump: () => Promise<unknown>): void {
+  sections.set(name, dump);
+}
+
 /** Todos los datos (sin contraseñas): alcanza para recuperar todo. */
 export async function buildBackup(repo: TrainingRepository) {
   const [students, sessions, completions, attendance, payments, charges, reports, executions, responses, changes, exercises] = await Promise.all([
@@ -36,6 +42,7 @@ export async function buildBackup(repo: TrainingRepository) {
     app: 'Autonom', format: 1, exported_at: new Date().toISOString(),
     students, sessions: sessions.map((x) => ({ ...x, routine: routineOf(x, byId) })),
     completions, attendance, payments, charges, reports, executions, responses, quality, exercises, changes,
+    extra: Object.fromEntries(await Promise.all([...sections].map(async ([name, dump]) => [name, await dump()] as const))) as Record<string, unknown>,
   };
 }
 export type Backup = Awaited<ReturnType<typeof buildBackup>>;
