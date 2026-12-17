@@ -89,7 +89,7 @@ export interface HabitLog {
   updated_at: string;
 }
 
-const VersionFields = z.object({
+export const VersionFields = z.object({
   kind: z.enum(KINDS),
   target: z.number().positive('La meta tiene que ser mayor que cero.').max(100_000).nullable().optional(),
   unit: text(20),

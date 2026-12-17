@@ -479,3 +479,253 @@ describe('biblioteca editable', () => {
     expect((await me().get()).body.templates).toHaveLength(before);
   });
 });
+
+// ── ampliación v1.1: el profe también practica y prácticas colectivas ───────
+
+type Ch = {
+  id: string; name: string; phase: string; open: boolean; enrolled: number; names: string[]; collective: { done: number; partial: number } | null;
+  time: { day: number; days: number; pct: number } | null; cancel_note: string | null; messages: Array<{ text: string }>;
+  mine: null | { status: string; show_name: boolean; habit_id: string | null; habit_created: boolean; reflection: null | { decision: string }; practice: { opportunities: number | null; done: number; partial: number; missed: number } };
+};
+const MINDFUL = {
+  name: 'Mindful Mornings', dimension: 'mental', purpose: 'Cultivar atención consciente', habit_name: 'Meditación', kind: 'duration', target: 5,
+  schedule: 'days', days: EVERY, action: 'Meditar', minimum: '1 minuto', start_on: TODAY, duration: 21,
+};
+
+async function withChallenge(over: object = {}) {
+  const s = await setup();
+  const self = {
+    get: (p = '') => request(s.a).get(`/api/training/wellness/me${p}`).set('Authorization', s.coach),
+    post: (p: string, body: object = {}) => request(s.a).post(`/api/training/wellness/me${p}`).set('Authorization', s.coach).send(body),
+    put: (p: string, body: object = {}) => request(s.a).put(`/api/training/wellness/me${p}`).set('Authorization', s.coach).send(body),
+  };
+  const created = await s.pro.post('/challenges', { ...MINDFUL, ...over });
+  const id = created.body.challenges[0].id as string;
+  const publish = () => s.pro.post(`/challenges/${id}/publish`);
+  const ch = (body: { challenges: Ch[] }) => body.challenges.find((c) => c.id === id);
+  /** Mueve la práctica en el tiempo sin pasar por las reglas de publicación (para probar «en curso» y «finalizada»). */
+  const shift = async (start: string) => { const c = (await s.w.getChallenge(id))!; await s.w.saveChallenge({ ...c, start_on: start }); };
+  return { ...s, self, id, publish, ch, shift, created };
+}
+
+describe('el profe también practica (Mi Wellness)', () => {
+  test('crea y registra hábitos propios, aparte de los alumnos y sin tocar sus datos', async () => {
+    const { me, pro, a, coach } = await setup();
+    const self = (p = '') => `/api/training/wellness/me${p}`;
+    const first = await request(a).get(self()).set('Authorization', coach);
+    expect(first.status).toBe(200);
+    expect(first.body).toMatchObject({ self: true, habits: [], pending: 0 });
+    await me().post('/habits', { ...WALK, shared: true });
+    const mine = find((await request(a).post(self('/habits')).set('Authorization', coach).send({ ...WALK, name: 'Movilidad' })).body, 'Movilidad');
+    const logged = (await request(a).put(self(`/habits/${mine.id}/logs/${TODAY}`)).set('Authorization', coach).send({ value: 20 })).body;
+    expect(find(logged, 'Movilidad').today).toMatchObject({ status: 'done', value: 20 });
+    expect(logged.habits).toHaveLength(1);
+    // El alumno no ve nada del profe, y el panel de supervisión sigue mostrando sólo alumnos.
+    const ana = (await me().get()).body;
+    expect(ana.habits.map((h: H) => h.name)).toEqual(['Caminar al aire libre']);
+    expect(ana.self).toBe(false);
+    const panel = (await pro.get()).body;
+    expect(panel.students).toHaveLength(1);
+    expect(panel.students[0]).toMatchObject({ name: 'Ana Ruiz', habits_active: 1 });
+    // Un alumno no entra al espacio del profe.
+    expect((await request(a).get(self()).set('Authorization', (await setup()).ana.token)).status).toBe(401);
+  });
+
+  test('el profe no puede tocar un hábito de un alumno desde su espacio personal', async () => {
+    const { me, a, coach } = await setup();
+    const h = find((await me().post('/habits', WALK)).body, 'Caminar al aire libre');
+    const r = await request(a).put(`/api/training/wellness/me/habits/${h.id}/logs/${TODAY}`).set('Authorization', coach).send({ value: 20 });
+    expect(r.status).toBe(404);
+  });
+});
+
+describe('prácticas colectivas: gestión del profe', () => {
+  test('borrador → publicada; el borrador no lo ve nadie y sin fecha no se publica', async () => {
+    const { pro, me, id, publish, ch, created } = await withChallenge({ start_on: null });
+    expect(created.body.challenges[0]).toMatchObject({ status: 'draft', phase: 'draft', habit_name: 'Meditación', habit: { kind: 'duration', target: 5, unit: 'min' } });
+    expect((await me().get()).body.challenges).toEqual([]);
+    expect((await publish()).status).toBe(400);
+    expect((await pro.put(`/challenges/${id}`, { ...MINDFUL, start_on: addDays(TODAY, -1) })).status).toBe(200);
+    expect((await publish()).body.message).toMatch(/ya pasó/);
+    await pro.put(`/challenges/${id}`, { ...MINDFUL, start_on: addDays(TODAY, 10) });
+    const pub = await publish();
+    expect(pub.body.challenges[0]).toMatchObject({ status: 'published', phase: 'upcoming', end_on: addDays(TODAY, 30), enrolled: 0, locked: false });
+    expect(ch((await me().get()).body)).toMatchObject({ phase: 'upcoming', open: true, enrolled: 0, mine: null, guide: 'Nico' });
+  });
+
+  test('con inscriptos no se cambia el objetivo ni las fechas; los textos y los mensajes sí', async () => {
+    const { pro, me, id, publish, ch } = await withChallenge({ start_on: addDays(TODAY, 5) });
+    await publish();
+    await me().post(`/challenges/${id}/enroll`);
+    const bad = await pro.put(`/challenges/${id}`, { ...MINDFUL, start_on: addDays(TODAY, 5), target: 10 });
+    expect(bad.status).toBe(400);
+    expect(bad.body.message).toMatch(/no se cambian/);
+    const ok = await pro.put(`/challenges/${id}`, { ...MINDFUL, start_on: addDays(TODAY, 5), description: 'Un momento para empezar el día.' });
+    expect(ok.body.challenges[0]).toMatchObject({ description: 'Un momento para empezar el día.', locked: true });
+    await pro.post(`/challenges/${id}/messages`, { text: 'Observá tu atención sin intentar controlar cada pensamiento.' });
+    expect(ch((await me().get()).body)!.messages.map((m) => m.text)).toEqual(['Observá tu atención sin intentar controlar cada pensamiento.']);
+    // Con inscripciones no se borra: se cancela, y el inscripto recibe el aviso.
+    expect((await pro.del(`/challenges/${id}`)).status).toBe(400);
+    await pro.post(`/challenges/${id}/cancel`, { note: 'La pasamos a febrero.' });
+    expect(ch((await me().get()).body)).toMatchObject({ phase: 'cancelled', cancel_note: 'La pasamos a febrero.' });
+  });
+
+  test('el profe ve quién se sumó y las sumas, nunca los registros de cada uno', async () => {
+    const { pro, me, id, publish } = await withChallenge();
+    await publish();
+    const joined = (await me().post(`/challenges/${id}/enroll`)).body;
+    const h = find(joined, 'Meditación');
+    await me().put(`/habits/${h.id}/logs/${TODAY}`, { value: 5 });
+    const admin = (await pro.get('/challenges')).body.challenges[0];
+    expect(admin).toMatchObject({ enrolled: 1, collective: null, participants: [{ name: 'Ana', me: false, show_name: false }] });
+    expect(JSON.stringify(admin)).not.toMatch(/"practice"|"logs"|"value"/);
+    // El hábito es privado: en Supervisión no aparece hasta que ella lo comparta.
+    expect((await pro.get()).body.students[0]).toMatchObject({ habits_active: 0 });
+  });
+});
+
+describe('prácticas colectivas: sumarse y registrar una sola vez', () => {
+  test('sumarse crea un único hábito personal; registrar ahí alimenta la práctica y no duplica', async () => {
+    const { me, id, publish, ch } = await withChallenge();
+    await publish();
+    const joined = (await me().post(`/challenges/${id}/enroll`)).body;
+    expect(joined.habits).toHaveLength(1);
+    const h = find(joined, 'Meditación');
+    expect(h).toMatchObject({ status: 'active', shared: false, start_on: TODAY, challenge: { id, name: 'Mindful Mornings' } });
+    expect(ch(joined)).toMatchObject({ phase: 'active', enrolled: 1, mine: { status: 'active', show_name: false, habit_id: h.id, habit_created: true } });
+    // Sumarse dos veces no crea otro hábito ni otra inscripción.
+    expect((await me().post(`/challenges/${id}/enroll`)).body.habits).toHaveLength(1);
+    const after = (await me().put(`/habits/${h.id}/logs/${TODAY}`, { value: 5 })).body;
+    expect(ch(after)!.mine!.practice).toEqual({ opportunities: 1, done: 1, partial: 0, missed: 0 });
+    expect(ch(after)!.time).toEqual({ day: 1, days: 21, pct: 5 });
+    // Corregir el registro actualiza la cuenta; parcial y no realizado se distinguen de «sin registro».
+    const fixed = (await me().put(`/habits/${h.id}/logs/${TODAY}`, { value: 2 })).body;
+    expect(ch(fixed)!.mine!.practice).toEqual({ opportunities: 1, done: 0, partial: 1, missed: 0 });
+    const undone = (await me().del(`/habits/${h.id}/logs/${TODAY}`)).body;
+    expect(ch(undone)!.mine!.practice).toEqual({ opportunities: 1, done: 0, partial: 0, missed: 0 });
+  });
+
+  test('si ya tiene un hábito equivalente lo vincula: no se crea otro', async () => {
+    const { me, id, publish, ch, mk } = await withChallenge({ start_on: addDays(TODAY, 3) });
+    await publish();
+    const mine = find((await me().post('/habits', { ...WALK, name: 'Meditar a la mañana', dimension: 'mental', target: 10 })).body, 'Meditar a la mañana');
+    const joined = (await me().post(`/challenges/${id}/enroll`, { habit_id: mine.id })).body;
+    expect(joined.habits).toHaveLength(1);
+    expect(ch(joined)!.mine).toMatchObject({ habit_id: mine.id, habit_created: false });
+    // No se puede vincular el hábito de otra persona.
+    const bruno = await mk('Bruno Paz', 'bruno');
+    expect((await me(bruno).post(`/challenges/${id}/enroll`, { habit_id: mine.id })).status).toBe(400);
+    // Bajarse antes de empezar no toca el hábito que ya existía, y puede volver a sumarse.
+    const out = (await me().post(`/challenges/${id}/leave`, { keep_habit: false })).body;
+    expect(ch(out)!.mine).toBeNull();
+    expect(find(out, 'Meditar a la mañana').status).toBe('active');
+    expect(ch((await me().post(`/challenges/${id}/enroll`)).body)!.mine).toMatchObject({ status: 'active', habit_created: true });
+  });
+
+  test('la inscripción cierra cuando la práctica empieza', async () => {
+    const { me, id, publish, shift, ch } = await withChallenge();
+    await publish();
+    await shift(addDays(TODAY, -2));
+    expect(ch((await me().get()).body)).toMatchObject({ phase: 'active', open: false });
+    const r = await me().post(`/challenges/${id}/enroll`);
+    expect(r.status).toBe(400);
+    expect(r.body.message).toMatch(/ya cerró/);
+  });
+});
+
+describe('prácticas colectivas: lo que ve el grupo', () => {
+  test('nombres sólo con permiso; sumas sólo con tres o más; los días futuros no cuentan', async () => {
+    const { me, mk, self, id, publish, shift, ch, w } = await withChallenge();
+    await publish();
+    const bruno = await mk('Bruno Paz', 'bruno');
+    const a1 = find((await me().post(`/challenges/${id}/enroll`, { show_name: true })).body, 'Meditación');
+    const b1 = find((await me(bruno).post(`/challenges/${id}/enroll`)).body, 'Meditación');
+    // Dos personas: la suma delataría a la otra, no se muestra.
+    expect(ch((await me().get()).body)).toMatchObject({ enrolled: 2, names: ['Ana'], collective: null });
+    // El profe se suma como practicante, con su propio hábito.
+    const c1 = find((await self.post(`/challenges/${id}/enroll`, { show_name: true })).body, 'Meditación');
+    expect(new Set([a1.id, b1.id, c1.id]).size).toBe(3);
+    // La práctica empezó hace 3 días: hoy es el día 4 de 21.
+    await shift(addDays(TODAY, -3));
+    for (const e of await w.listEnrollments({ challenge: id })) await w.saveEnrollment({ ...e, joined_on: addDays(TODAY, -5) });
+    for (const [h, n] of [[a1.id, 3], [b1.id, 2], [c1.id, 1]] as Array<[string, number]>) {
+      const habit = (await w.getHabit(h))!;
+      await w.saveHabit({ ...habit, start_on: addDays(TODAY, -3), versions: [{ ...habit.versions[0]!, from: addDays(TODAY, -3) }] });
+      for (let i = 0; i < n; i++) await w.putLog({ habit_id: h, date: addDays(TODAY, -i), version: 1, value: 5, state: 'done', minimum: false, updated_at: '' });
+    }
+    await w.putLog({ habit_id: b1.id, date: addDays(TODAY, -3), version: 1, value: 1, state: 'partial', minimum: true, updated_at: '' });
+    const view = ch((await me(bruno).get()).body)!;
+    expect(view.enrolled).toBe(3);
+    expect([...view.names].sort()).toEqual(['Ana', 'Nico']);
+    expect(view.collective).toEqual({ done: 6, partial: 1 });
+    expect(view.time).toEqual({ day: 4, days: 21, pct: 19 });
+    // Mi práctica: 2 de 4 oportunidades ya transcurridas (no 2 de 21).
+    expect(view.mine!.practice).toEqual({ opportunities: 4, done: 2, partial: 1, missed: 0 });
+    // Bruno no ve nada individual de los demás.
+    expect(JSON.stringify(view)).not.toMatch(new RegExp(`${a1.id}|${c1.id}`));
+    // Cambiar la visibilidad es inmediato.
+    expect(ch((await me().put(`/challenges/${id}/enrollment`, { show_name: false })).body)!.names).toEqual(['Nico']);
+  });
+
+  test('dejar la práctica en curso no borra el historial ni expone nada', async () => {
+    const { me, mk, self, id, publish, ch } = await withChallenge();
+    await publish();
+    const bruno = await mk('Bruno Paz', 'bruno');
+    const h = find((await me().post(`/challenges/${id}/enroll`, { show_name: true })).body, 'Meditación');
+    await me(bruno).post(`/challenges/${id}/enroll`);
+    await self.post(`/challenges/${id}/enroll`);
+    const cu = (await me(bruno).post('/habits', WALK)).body;
+    expect(cu.habits).toHaveLength(2);
+    await me().put(`/habits/${h.id}/logs/${TODAY}`, { value: 5 });
+    const left = (await me().post(`/challenges/${id}/leave`, { keep_habit: false })).body;
+    // El hábito tenía registros: se archiva, no se borra; la inscripción queda como «dejó».
+    expect(find(left, 'Meditación')).toMatchObject({ status: 'archived', challenge: null });
+    expect(find(left, 'Meditación').week.days.find((d: { date: string }) => d.date === TODAY)).toMatchObject({ status: 'done', value: 5 });
+    expect(ch(left)!.mine).toMatchObject({ status: 'left' });
+    // Para los demás: ya no figura su nombre y quedan dos (sin sumas).
+    expect(ch((await me(bruno).get()).body)).toMatchObject({ enrolled: 2, names: [], collective: null });
+  });
+});
+
+describe('prácticas colectivas: cierre', () => {
+  const finished = async () => {
+    const s = await withChallenge({ duration: 7 });
+    await s.publish();
+    const h = find((await s.me().post(`/challenges/${s.id}/enroll`)).body, 'Meditación');
+    await s.shift(addDays(TODAY, -10));
+    return { ...s, h };
+  };
+
+  test('al terminar pide la reflexión final; integrar saca el seguimiento sin borrar datos', async () => {
+    const { me, id, ch, h } = await finished();
+    const before = (await me().get()).body;
+    expect(ch(before)).toMatchObject({ phase: 'finished', mine: { reflection: null } });
+    expect(before.pending).toBe(1);
+    expect((await me().post(`/challenges/${id}/leave`)).status).toBe(400);
+    const closed = (await me().put(`/challenges/${id}/reflection`, { learned: 'Que 5 minutos alcanzan.', decision: 'integrate' })).body;
+    expect(ch(closed)!.mine!.reflection).toMatchObject({ decision: 'integrate', learned: 'Que 5 minutos alcanzan.' });
+    expect(closed.habits.find((x: H) => x.id === h.id)).toMatchObject({ status: 'integrated', challenge: null });
+    expect(closed.pending).toBe(0);
+    // Se cierra una sola vez.
+    expect((await me().put(`/challenges/${id}/reflection`, { decision: 'keep' })).status).toBe(400);
+  });
+
+  test('mantener deja el hábito activo; finalizar lo archiva; la reflexión no le llega al profe', async () => {
+    const a = await finished();
+    const kept = (await a.me().put(`/challenges/${a.id}/reflection`, { benefit: 'Dormí mejor.', decision: 'keep' })).body;
+    expect(kept.habits.find((x: H) => x.id === a.h.id).status).toBe('active');
+    const admin = (await a.pro.get('/challenges')).body.challenges[0];
+    expect(admin).toMatchObject({ phase: 'finished', reflections: 1 });
+    expect(JSON.stringify(admin)).not.toMatch(/Dormí mejor/);
+    const b = await finished();
+    const done = (await b.me().put(`/challenges/${b.id}/reflection`, { decision: 'finish' })).body;
+    expect(done.habits.find((x: H) => x.id === b.h.id).status).toBe('archived');
+  });
+
+  test('antes de que termine no hay reflexión final', async () => {
+    const { me, id, publish } = await withChallenge();
+    await publish();
+    await me().post(`/challenges/${id}/enroll`);
+    expect((await me().put(`/challenges/${id}/reflection`, { decision: 'keep' })).status).toBe(400);
+  });
+});
