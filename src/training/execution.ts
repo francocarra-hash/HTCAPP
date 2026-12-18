@@ -47,6 +47,8 @@ export const SetSchema = z.object({
   velocity: nul(0, 20),
   power: nul(0, 5000),
   hr: int(30, 240),
+  /** Zona de intensidad del tramo (trabajo aeróbico). null = sin zona. */
+  zone: int(1, 5),
   rpe: nul(0, 10),
   rir: nul(0, 10),
   rest_s: nul(0, 3600),
@@ -74,7 +76,8 @@ export const ResponseInput = z.object({
   /** Esfuerzo de toda la sesión, escala CR-10 (0 reposo · 10 máximo). */
   srpe: int(0, 10),
   duration_min: int(1, 600),
-  status: z.enum(['completa', 'parcial', 'modificada']).nullable().default(null),
+  /** anulada: el alumno no hizo la sesión; deja de aportar a lo realizado sin borrar lo previsto. */
+  status: z.enum(['completa', 'parcial', 'modificada', 'anulada']).nullable().default(null),
   fatigue: int(0, 10),
   soreness: int(0, 10),
   pain: int(0, 10),

@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  addDays, cap, CAP_LABEL, CapacityId, CHANGE_CATEGORIES, coachApi, CompareGroup, dayLabel, firstName, Monitoring, MONTH_NAMES, Profile, QualityEntry, shortDate, TRACKINGS,
-  WindowSummary, WorkTotals,
+  cap, CAP_LABEL, CapacityId, CHANGE_CATEGORIES, coachApi, CompareGroup, firstName, Monitoring, PeriodKind, Profile, QualityEntry, shortDate, TRACKINGS,
+  WindowSummary,
 } from './data';
+import { LoadPeriodSel, LoadView } from './Load';
 import { ProgressView, StudentProgress } from './ProgressView';
 import { LineChart, Seg, Skeleton } from './ui';
 import { api as v3api, DOMAIN_ES } from '../v3/shared';
@@ -31,6 +32,8 @@ export function CoachProgress({ profile, quality, onQualityChanged, toast, onOpe
   const [mon, setMon] = useState<Monitoring | null>(null);
   const [err, setErr] = useState('');
   const [win, setWin] = useState<Win>('28d');
+  // Carga abre en la semana en curso; «Ver carga» desde Adherencia lleva el período que se estaba mirando.
+  const [loadPeriod, setLoadPeriod] = useState<LoadPeriodSel>({ kind: 'semana', anchor: null });
   useEffect(() => {
     coachApi.monitoring(id).then((r) => setMon(r.monitoring)).catch((e: Error) => setErr(e.message));
   }, [id, profile]);
@@ -57,7 +60,7 @@ export function CoachProgress({ profile, quality, onQualityChanged, toast, onOpe
           )}
           <div className="actions">
             {pending > 0 && <button className="btn" onClick={() => detail('revisar')}>{pending} {pending === 1 ? 'punto' : 'puntos'} para revisar</button>}
-            <button className="btn" onClick={() => detail('carga')}>Ver la carga</button>
+            <button className="btn" onClick={() => { setLoadPeriod({ kind: 'semana', anchor: null }); detail('carga'); }}>Ver la carga</button>
             <button className="btn" onClick={() => detail('resumen')}>Más detalle</button>
           </div>
         </section>
@@ -83,7 +86,8 @@ export function CoachProgress({ profile, quality, onQualityChanged, toast, onOpe
             <section className="card">
               <h2>Adherencia y frecuencia</h2>
               <div className="winsel"><Seg small value={win} onChange={setWin} options={(['7d', '28d', 'todo'] as Win[]).map((k) => [k, WIN_LABEL[k]])} /></div>
-              <Overview w={w} onReview={() => setView('revisar')} pending={mon.review.length} />
+              <Overview w={w} onReview={() => setView('revisar')} pending={mon.review.length}
+                onLoad={() => { setLoadPeriod({ kind: win as PeriodKind, anchor: null }); setView('carga'); window.scrollTo({ top: 0 }); }} />
             </section>
           )}
           <div className="sect-lab">Lo anotado en las rutinas</div>
@@ -92,14 +96,17 @@ export function CoachProgress({ profile, quality, onQualityChanged, toast, onOpe
       )}
 
       {view === 'ejercicios' && (!mon ? <Skeleton /> : <ExerciseView mon={mon} />)}
-      {view === 'carga' && (!mon ? <Skeleton /> : <LoadView mon={mon} win={win} setWin={setWin} />)}
+      {view === 'carga' && (
+        <LoadView studentId={id} studentName={profile.student.name} sessions={profile.sessions} period={loadPeriod} onPeriod={setLoadPeriod}
+          toast={toast} onChanged={onQualityChanged} />
+      )}
       {view === 'evaluaciones' && <AssessmentsView ids={profile.assessment_ids ?? []} onOpen={onOpenAssessment} />}
       {view === 'revisar' && (!mon ? <Skeleton /> : <ReviewView mon={mon} />)}
     </>
   );
 }
 
-function Overview({ w, onReview, pending }: { w: WindowSummary; onReview: () => void; pending: number }) {
+function Overview({ w, onReview, pending, onLoad }: { w: WindowSummary; onReview: () => void; pending: number; onLoad: () => void }) {
   const att = w.present + w.absent + w.sent;
   return (
     <>
@@ -111,48 +118,21 @@ function Overview({ w, onReview, pending }: { w: WindowSummary; onReview: () => 
       </div>
       <dl className="dl">
         <dt>Asistencia</dt>
-        <dd>{att ? `${w.present} presentes, ${w.absent} ausentes${w.sent ? `, ${w.sent} con ejercicios enviados` : ''}.` : 'Sin clases registradas en el período.'}</dd>
-        <dt>Ejercicios</dt>
+        <dd>{att ? `${w.present} ${w.present === 1 ? 'presente' : 'presentes'}, ${w.absent} ${w.absent === 1 ? 'ausente' : 'ausentes'}${w.sent ? `, ${w.sent} con ejercicios enviados` : ''}.` : 'Sin clases registradas en el período.'}</dd>
+        <dt>Cumplimiento</dt>
         <dd>{w.prescription.sessions
           ? `Hizo ${w.prescription.done} de ${w.prescription.total} ejercicios en ${w.prescription.sessions} ${w.prescription.sessions === 1 ? 'sesión' : 'sesiones'}.`
           : 'Sin sesiones hechas en el período.'}
-          {w.partial ? ` ${w.partial} parciales.` : ''}{w.modified ? ` ${w.modified} modificadas.` : ''}
+          {w.partial ? ` ${w.partial} ${w.partial === 1 ? 'parcial' : 'parciales'}.` : ''}{w.modified ? ` ${w.modified} ${w.modified === 1 ? 'modificada' : 'modificadas'}.` : ''}
           {w.assigned_not_done ? ` ${w.assigned_not_done} ${w.assigned_not_done === 1 ? 'rutina asignada quedó' : 'rutinas asignadas quedaron'} sin hacer.` : ''}
         </dd>
-        <dt>Carga</dt>
-        <dd>{w.work.sets ? <WorkLine w={w.work} /> : 'Sin sesiones hechas en el período'}.</dd>
-        {w.srpe_load != null && <>
-          <dt>Carga interna</dt>
-          <dd>{w.srpe_load} UA en {w.srpe_sessions} {w.srpe_sessions === 1 ? 'sesión' : 'sesiones'} (minutos × esfuerzo que respondió el alumno).</dd>
-        </>}
       </dl>
-      <Exposure w={w} />
-      <p className="hint">La carga sale de lo que cargaste en la planificación de cada sesión hecha. No hay que confirmar nada.</p>
-      {pending > 0 && <button className="btn sm" onClick={onReview}>{pending} {pending === 1 ? 'punto' : 'puntos'} para revisar</button>}
-    </>
-  );
-}
-
-function Exposure({ w, cat }: { w: WindowSummary; cat?: CapacityId | null }) {
-  if (!w.entries_total) return null;
-  const shown = w.exposure.filter((e) => !cat || e.capacity === cat);
-  return (
-    <div style={{ marginTop: 10 }}>
-      <div className="label">Exposición por capacidad</div>
-      <div className="cap-strip" role="img" aria-label={w.exposure.map((e) => `${e.label} ${e.entries} entradas`).join(', ')}>
-        {w.exposure.map((e) => <span key={e.capacity} style={{ flexGrow: e.entries, ['--c' as string]: `var(--cap-${e.capacity})` }} />)}
-        {w.unclassified > 0 && <span style={{ flexGrow: w.unclassified, ['--c' as string]: 'var(--line)' }} />}
+      <div className="actions">
+        <button className="btn" onClick={onLoad}>Ver carga</button>
+        {pending > 0 && <button className="btn" onClick={onReview}>{pending} {pending === 1 ? 'punto' : 'puntos'} para revisar</button>}
       </div>
-      <ul className="expo">
-        {shown.map((e) => (
-          <li key={e.capacity} style={{ ['--c' as string]: `var(--cap-${e.capacity})` }}>
-            <i aria-hidden="true" />
-            <span><b>{e.label}</b> · {e.sets} {e.sets === 1 ? 'serie' : 'series'} · {Math.round((e.entries / w.entries_total) * 100)}% de los ejercicios ({e.entries} de {w.entries_total})</span>
-          </li>
-        ))}
-      </ul>
-      <p className="hint" style={{ fontSize: 12 }}>Series y proporción de ejercicios de cada capacidad, según la planificación. No mide el estímulo total de entrenamiento.</p>
-    </div>
+      <p className="hint">El trabajo por capacidad y el detalle de series están en Carga, con este mismo período.</p>
+    </>
   );
 }
 
@@ -261,116 +241,6 @@ function ExerciseView({ mon }: { mon: Monitoring }) {
 }
 
 // ── carga ──
-
-const mins = (s: number): string => (s >= 60 ? `${Math.round(s / 60)} min` : s ? `${s} s` : '—');
-const kilos = (k: number): string => (k ? `${Math.round(k).toLocaleString('es-AR')} kg` : '—');
-
-/** Lo que dice la planificación de las sesiones hechas, sumado: series, repeticiones, sostén y kilos. */
-function WorkLine({ w }: { w: WorkTotals }) {
-  const bits = [
-    `${w.sets} ${w.sets === 1 ? 'serie' : 'series'}`,
-    w.reps ? `${w.reps.toLocaleString('es-AR')} repeticiones` : null,
-    w.hold_s ? `${mins(w.hold_s)} de sostén` : null,
-    w.aerobic_s ? `${mins(w.aerobic_s)} aeróbicos` : null,
-    w.volume_kg ? `${kilos(w.volume_kg)} movidos` : null,
-  ].filter(Boolean);
-  return <>{bits.join(' · ')}</>;
-}
-
-/** "16 al 22 nov" / "26 oct al 1 nov": la semana entera, de lunes a domingo. */
-function weekRange(monday: string): string {
-  const sunday = addDays(monday, 6);
-  return monday.slice(0, 7) === sunday.slice(0, 7) ? `${Number(monday.slice(8))} al ${shortDate(sunday)}` : `${shortDate(monday)} al ${shortDate(sunday)}`;
-}
-
-function LoadView({ mon, win, setWin }: { mon: Monitoring; win: Win; setWin: (w: Win) => void }) {
-  const w = mon.windows.find((x) => x.key === win)!;
-  const [cat, setCat] = useState<CapacityId | null>(null);
-  const [by, setBy] = useState<'semana' | 'mes'>('semana');
-  const rows = useMemo(() => (by === 'semana'
-    // Por semana se muestran los días en que hubo clase (los mismos del Historial), no sólo cuántas.
-    ? mon.weeks.slice(-12).map((x) => ({ key: x.week_start, label: weekRange(x.week_start), days: [...x.days].sort().map(dayLabel).join(' · '), sessions: x.sessions, work: x.work, srpe: x.srpe_load }))
-    : mon.months.map((x) => ({ key: x.month, label: `${cap(MONTH_NAMES[Number(x.month.slice(5, 7)) - 1]!)} ${x.month.slice(2, 4)}`, days: '', sessions: x.sessions, work: x.work, srpe: x.srpe_load }))
-  ), [mon.weeks, mon.months, by]);
-  const mx = Math.max(1, ...rows.map((x) => x.work.sets));
-  const anyKg = rows.some((x) => x.work.volume_kg > 0);
-  const anySrpe = rows.some((x) => x.srpe != null);
-  const responses = mon.responses.filter((r) => r.day >= w.from);
-  return (
-    <>
-      <section className="card">
-        <div className="card-h">
-          <h2>Carga</h2>
-          <Seg small value={by} onChange={setBy} options={[['semana', 'Por semana'], ['mes', 'Por mes']]} />
-        </div>
-        <p className="hint">Sale de lo que cargaste en la planificación de cada sesión: no hay que confirmar nada. Si un día algo salió distinto, corregilo en esa sesión (Historial → Corregir lo realizado).</p>
-        {rows.length ? (
-          <div className="tbl-wrap">
-            <table className="tbl wk">
-              <thead><tr><th>{by === 'semana' ? 'Semana' : 'Mes'}</th><th>{by === 'semana' ? 'Clases' : 'Sesiones'}</th><th>Series</th><th>Reps</th><th>Sostén</th>{anyKg && <th>Kilos</th>}{anySrpe && <th>Carga interna</th>}</tr></thead>
-              <tbody>
-                {[...rows].reverse().map((x) => (
-                  <tr key={x.key}>
-                    <td className="nw">{x.label}</td>
-                    <td className="nw">{by === 'semana' ? x.days || '—' : x.sessions || '—'}</td>
-                    <td>{x.work.sets ? <span className="ubar"><i style={{ width: `${(x.work.sets / mx) * 100}%` }} /><b>{x.work.sets}</b></span> : '—'}</td>
-                    <td>{x.work.reps ? x.work.reps.toLocaleString('es-AR') : '—'}</td>
-                    <td className="nw">{mins(x.work.hold_s)}</td>
-                    {anyKg && <td className="nw">{kilos(x.work.volume_kg)}</td>}
-                    {anySrpe && <td className="nw">{x.srpe != null ? `${x.srpe} UA` : '—'}</td>}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : <p className="hint">Todavía no hay sesiones hechas.</p>}
-        <p className="hint" style={{ fontSize: 12 }}>
-          Series: cada vuelta de cada ejercicio. Kilos movidos: kilos × repeticiones de los ejercicios con carga escrita.
-          {by === 'semana' ? ' Cada fila es una semana de lunes a domingo, con los días en que hubo clase. Se muestran las últimas 12.' : ' Se muestran los últimos 12 meses con sesiones.'}
-          {anySrpe ? ' Carga interna: minutos × esfuerzo de la sesión, cuando el alumno lo respondió.' : ''}
-        </p>
-      </section>
-
-      <section className="card">
-        <h2>Series por capacidad</h2>
-        <div className="winsel"><Seg small value={win} onChange={setWin} options={(['7d', '28d', 'todo'] as Win[]).map((k) => [k, WIN_LABEL[k]])} /></div>
-        <p className="hint" style={{ marginTop: 8 }}>En este período: <WorkLine w={w.work} />.</p>
-        <div className="filters" role="group" aria-label="Filtrar capacidad">
-          <button className="tog" aria-pressed={!cat} onClick={() => setCat(null)}>Todas</button>
-          {w.exposure.map((e) => (
-            <button key={e.capacity} className="tog" aria-pressed={cat === e.capacity} style={{ ['--c' as string]: `var(--cap-${e.capacity})` }}
-              onClick={() => setCat(cat === e.capacity ? null : e.capacity)}><i aria-hidden="true" />{e.label}</button>
-          ))}
-        </div>
-        <Exposure w={w} cat={cat} />
-        {!w.entries_total && <p className="hint">Sin sesiones en el período.</p>}
-      </section>
-
-      {responses.length > 0 && (
-        <section className="card">
-          <h2>Respuesta a cada sesión</h2>
-          <p className="hint">Lo que respondió el alumno al terminar su rutina. Un solo dato subjetivo no mide la recuperación.</p>
-          <div className="tbl-wrap">
-            <table className="tbl">
-              <thead><tr><th>Fecha</th><th>sRPE</th><th>Min</th><th>UA</th><th>Fatiga</th><th>D. muscular</th><th>Dolor</th><th>Recup.</th></tr></thead>
-              <tbody>
-                {[...responses].reverse().map((r) => (
-                  <tr key={r.session_id}>
-                    <td className="nw">{shortDate(r.day)}</td>
-                    <td>{r.srpe ?? '—'}</td><td>{r.duration_min ?? '—'}</td><td>{r.load ?? '—'}</td>
-                    <td>{r.fatigue ?? '—'}</td><td>{r.soreness ?? '—'}</td>
-                    <td>{r.pain != null ? `${r.pain}${r.pain_area ? ` · ${r.pain_area}` : ''}` : '—'}</td>
-                    <td>{r.recovery ?? '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
-    </>
-  );
-}
 
 // ── evaluaciones formales (aparte) ──
 

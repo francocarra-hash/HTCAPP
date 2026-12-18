@@ -7,17 +7,17 @@
    claro tres tonos quedan bajo 3:1 contra la superficie: por eso el color
    siempre va acompañado del nombre escrito. */
 :root {
-  --cap-fuerza: #2a78d6; --cap-reactividad: #eb6834; --cap-movilidad: #1baf7a;
+  --cap-fuerza: #2a78d6; --cap-potencia: #7a5cd6; --cap-reactividad: #eb6834; --cap-movilidad: #1baf7a;
   --cap-estabilidad: #eda100; --cap-control_motor: #e87ba4; --cap-resistencia: #008300;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --cap-fuerza: #3987e5; --cap-reactividad: #d95926; --cap-movilidad: #199e70;
+    --cap-fuerza: #3987e5; --cap-potencia: #8c70e0; --cap-reactividad: #d95926; --cap-movilidad: #199e70;
     --cap-estabilidad: #c98500; --cap-control_motor: #d55181; --cap-resistencia: #008300;
   }
 }
 :root[data-theme="dark"] {
-  --cap-fuerza: #3987e5; --cap-reactividad: #d95926; --cap-movilidad: #199e70;
+  --cap-fuerza: #3987e5; --cap-potencia: #8c70e0; --cap-reactividad: #d95926; --cap-movilidad: #199e70;
   --cap-estabilidad: #c98500; --cap-control_motor: #d55181; --cap-resistencia: #008300;
 }
 

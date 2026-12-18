@@ -6,6 +6,7 @@
 import { randomUUID } from 'crypto';
 import { Pool } from 'pg';
 import { CapacityId } from './capacities';
+import { ClassHistory, Laterality, MuscleSet } from './classify';
 import { ProcessPhase } from './process';
 import { Routine } from './routine';
 import { Schedule } from './schedule';
@@ -70,6 +71,12 @@ export interface ExerciseMeta {
   easier_key: string | null;
   custom: boolean;
   updated_at: string;
+  /** Carga: patrón principal, lateralidad, músculos, contactos por repetición y si el renglón cuenta. */
+  pattern?: string | null;
+  laterality?: Laterality | null;
+  muscles?: MuscleSet | null;
+  contacts_per_rep?: number | null;
+  applies?: boolean;
 }
 
 export interface Completion {
@@ -201,6 +208,10 @@ export interface TrainingRepository {
   listExerciseMeta(): Promise<ExerciseMeta[]>;
   upsertExerciseMeta(m: Omit<ExerciseMeta, 'updated_at'>): Promise<ExerciseMeta>;
   deleteExerciseMeta(key: string): Promise<boolean>;
+  /** Clasificaciones anteriores de los ejercicios (cambios de biblioteca que rigen hacia adelante). */
+  listExerciseHistory(): Promise<ClassHistory[]>;
+  addExerciseHistory(h: ClassHistory): Promise<void>;
+  clearExerciseHistory(key: string): Promise<void>;
 
   listCompletions(filter: { studentId?: string; sessionIds?: string[] }): Promise<Completion[]>;
   saveCompletion(u: CompletionUpdate): Promise<Completion>;
@@ -275,6 +286,7 @@ export class InMemoryTrainingRepository implements TrainingRepository {
   private sessions = new Map<string, StoredSession>();
   private links = new Map<string, Set<string>>();
   private exercises = new Map<string, ExerciseMeta>();
+  private exerciseHistory: ClassHistory[] = [];
   private completions = new Map<string, Completion>();
   private payments = new Map<string, Payment>();
   private charges = new Map<string, Charge>();
@@ -399,7 +411,17 @@ export class InMemoryTrainingRepository implements TrainingRepository {
     return clone(full);
   }
   async deleteExerciseMeta(key: string): Promise<boolean> {
+    this.exerciseHistory = this.exerciseHistory.filter((h) => h.key !== key);
     return this.exercises.delete(key);
+  }
+  async listExerciseHistory(): Promise<ClassHistory[]> {
+    return clone(this.exerciseHistory);
+  }
+  async addExerciseHistory(h: ClassHistory): Promise<void> {
+    this.exerciseHistory.push(clone(h));
+  }
+  async clearExerciseHistory(key: string): Promise<void> {
+    this.exerciseHistory = this.exerciseHistory.filter((h) => h.key !== key);
   }
 
   async listCompletions(filter: { studentId?: string; sessionIds?: string[] }): Promise<Completion[]> {
@@ -761,6 +783,12 @@ const toExecution = (r: any): Execution => ({
   prescribed: r.prescribed, sets: r.sets ?? [], notes: r.notes ?? null, source: r.source, data_quality: r.data_quality,
   version: r.version, created_at: ts(r.created_at)!, updated_at: ts(r.updated_at)!,
 });
+const EXERCISE_COLS = 'key, name, capacity, description, video_url, easier_key, custom, updated_at, pattern, laterality, muscles, contacts_per_rep, applies';
+const toExerciseMeta = (x: any): ExerciseMeta => ({
+  key: x.key, name: x.name, capacity: x.capacity ?? null, description: x.description ?? null, video_url: x.video_url ?? null,
+  easier_key: x.easier_key ?? null, custom: x.custom, updated_at: ts(x.updated_at)!, pattern: x.pattern ?? null,
+  laterality: x.laterality ?? null, muscles: x.muscles ?? null, contacts_per_rep: numOrNull(x.contacts_per_rep), applies: x.applies ?? true,
+});
 const RESPONSE_FIELDS = ['srpe', 'duration_min', 'status', 'fatigue', 'soreness', 'pain', 'pain_area', 'recovery', 'note'] as const;
 const RESPONSE_COLS = `session_id::text AS session_id, student_id::text AS student_id, ${RESPONSE_FIELDS.join(', ')}, source, version, created_at, updated_at`;
 const toResponse = (r: any): SessionResponse => ({
@@ -949,22 +977,36 @@ export class PgTrainingRepository implements TrainingRepository {
   }
 
   async listExerciseMeta(): Promise<ExerciseMeta[]> {
-    const r = await this.pool.query('SELECT key, name, capacity, description, video_url, easier_key, custom, updated_at FROM training_exercises');
-    return r.rows.map((x) => ({ ...x, updated_at: ts(x.updated_at)! }));
+    const r = await this.pool.query(`SELECT ${EXERCISE_COLS} FROM training_exercises`);
+    return r.rows.map(toExerciseMeta);
   }
   async upsertExerciseMeta(m: Omit<ExerciseMeta, 'updated_at'>): Promise<ExerciseMeta> {
     const r = await this.pool.query(
-      `INSERT INTO training_exercises (key, name, capacity, description, video_url, custom, easier_key, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7, now())
-       ON CONFLICT (key) DO UPDATE SET name = $2, capacity = $3, description = $4, video_url = $5, custom = $6, easier_key = $7, updated_at = now()
-       RETURNING key, name, capacity, description, video_url, easier_key, custom, updated_at`,
-      [m.key, m.name, m.capacity, m.description, m.video_url, m.custom, m.easier_key ?? null],
+      `INSERT INTO training_exercises (key, name, capacity, description, video_url, custom, easier_key, pattern, laterality, muscles, contacts_per_rep, applies, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, now())
+       ON CONFLICT (key) DO UPDATE SET name = $2, capacity = $3, description = $4, video_url = $5, custom = $6, easier_key = $7,
+         pattern = $8, laterality = $9, muscles = $10, contacts_per_rep = $11, applies = $12, updated_at = now()
+       RETURNING ${EXERCISE_COLS}`,
+      [m.key, m.name, m.capacity, m.description, m.video_url, m.custom, m.easier_key ?? null, m.pattern ?? null, m.laterality ?? null,
+        m.muscles ? json(m.muscles) : null, m.contacts_per_rep ?? null, m.applies ?? true],
     );
-    return { ...r.rows[0], updated_at: ts(r.rows[0].updated_at)! };
+    return toExerciseMeta(r.rows[0]);
   }
   async deleteExerciseMeta(key: string): Promise<boolean> {
+    await this.pool.query('DELETE FROM training_exercise_history WHERE key = $1', [key]);
     const r = await this.pool.query('DELETE FROM training_exercises WHERE key = $1 RETURNING key', [key]);
     return r.rows.length > 0;
+  }
+  async listExerciseHistory(): Promise<ClassHistory[]> {
+    const r = await this.pool.query(`SELECT key, to_char(valid_until, 'YYYY-MM-DD') AS valid_until, classification FROM training_exercise_history ORDER BY key, valid_until`);
+    return r.rows;
+  }
+  async addExerciseHistory(h: ClassHistory): Promise<void> {
+    await this.pool.query('INSERT INTO training_exercise_history (id, key, valid_until, classification) VALUES ($1,$2,$3,$4)',
+      [randomUUID(), h.key, h.valid_until, json(h.classification)]);
+  }
+  async clearExerciseHistory(key: string): Promise<void> {
+    await this.pool.query('DELETE FROM training_exercise_history WHERE key = $1', [key]);
   }
 
   async listCompletions(filter: { studentId?: string; sessionIds?: string[] }): Promise<Completion[]> {

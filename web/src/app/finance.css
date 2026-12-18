@@ -157,7 +157,7 @@
     color-scheme: light;
     --bg: #F7F5F0; --surface: #FFFFFF; --raised: #FFFFFF; --ink: #1D2023; --ink-2: #3C4145; --muted: #606364; --line: #D8D3C9;
     --accent: #536F58; --accent-ink: #FFFFFF; --accent-soft: #DDE5DB; --good: #4A6650; --good-soft: #DDE5DB; --logo: #353534;
-    --cap-fuerza: #2a78d6; --cap-reactividad: #eb6834; --cap-movilidad: #1baf7a; --cap-estabilidad: #eda100; --cap-control_motor: #e87ba4; --cap-resistencia: #008300;
+    --cap-fuerza: #2a78d6; --cap-potencia: #7a5cd6; --cap-reactividad: #eb6834; --cap-movilidad: #1baf7a; --cap-estabilidad: #eda100; --cap-control_motor: #e87ba4; --cap-resistencia: #008300;
     color: #1D2023;
   }
   .print-root * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }

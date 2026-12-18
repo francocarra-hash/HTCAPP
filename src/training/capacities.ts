@@ -7,6 +7,7 @@ import { fold } from './parser';
 
 export const CAPACITIES = [
   { id: 'fuerza', label: 'Fuerza' },
+  { id: 'potencia', label: 'Potencia' },
   { id: 'reactividad', label: 'Reactividad' },
   { id: 'movilidad', label: 'Movilidad' },
   { id: 'estabilidad', label: 'Estabilidad' },

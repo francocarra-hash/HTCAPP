@@ -12,6 +12,7 @@
 import { CAPACITIES, CapacityId } from './capacities';
 import { compareExercise, ExecSet, ExerciseComparison, Execution, SessionResponse } from './execution';
 import { planExecutions } from './derive';
+import { sessionState } from './load';
 import { firstName } from './parser';
 import { ExerciseInfo, itemKey, ownItems } from './progress';
 import { Routine, RoutineItem } from './routine';
@@ -210,16 +211,20 @@ export function buildMonitoring(input: MonitoringInput): Monitoring {
   // Lo realizado: los registros manuales y, para el resto, lo que dice la planificación de las
   // sesiones hechas (el profe la cargó porque la hizo con el alumno: no se vuelve a confirmar).
   const manual = input.executions.filter((e) => e.origin !== 'plan');
+  const marks = new Map(input.attendance.map((a) => [a.day, a.mark]));
+  // Hecha: la marcó el profe (y el alumno no figura ausente ese día), la terminó el alumno o hay
+  // series registradas. Una sesión anulada para el alumno no cuenta. Mismo criterio que en Carga.
+  const manualDone = new Set(manual.filter((e) => e.sets.some((x) => x.done !== 'no')).map((e) => e.session_id));
+  const isDone = (s: MonitoringSession): boolean =>
+    sessionState(s, today, marks.get(s.date) ?? null, respBy.get(s.id)?.status === 'anulada', manualDone.has(s.id)) === 'hecha';
+  const realized = sessions.filter(isDone);
   const executions = [
     ...manual,
-    ...planExecutions({ sessions, studentId: input.studentId ?? manual[0]?.student_id ?? '', studentName: input.studentName, info: input.info, stored: manual }),
+    ...planExecutions({ sessions: realized, studentId: input.studentId ?? manual[0]?.student_id ?? '', studentName: input.studentName, info: input.info, stored: manual }),
   ];
   const execBySession = new Map<string, Execution[]>();
   for (const e of executions) execBySession.set(e.session_id, [...(execBySession.get(e.session_id) ?? []), e]);
-  // Realizada: la marcó el profe, la terminó el alumno o hay series hechas registradas.
   const performed = (id: string) => (execBySession.get(id) ?? []).some((e) => e.sets.some((x) => x.done !== 'no'));
-  const realized = sessions.filter((s) => s.status === 'done' || s.completed_at || performed(s.id));
-  const marks = new Map(input.attendance.map((a) => [a.day, a.mark]));
   const capOf = new Map<string, CapacityId | null>();
   const capFor = (it: RoutineItem): CapacityId | null => {
     const key = itemKey(it);

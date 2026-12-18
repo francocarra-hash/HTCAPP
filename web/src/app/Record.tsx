@@ -6,7 +6,7 @@ import {
 } from './data';
 import { Icon, Sheet, Skeleton } from './ui';
 
-// ── dosis → series (sólo cuando la persona toca "Igual que lo indicado") ──
+// ── tipo de registro por defecto (si el servidor no lo mandó) ──
 
 function secsIn(t: string): number | null {
   const mmss = /(\d+)\s*:\s*(\d{2})/.exec(t);
@@ -17,29 +17,6 @@ function secsIn(t: string): number | null {
   return s ? Number(s[1]!.replace(',', '.')) : null;
 }
 
-/** "3x10 20kg" → 3 series de 10 con 20 kg; "45s" → 1 serie de 45 s; multiplicado por las vueltas del bloque. */
-export function setsFromDose(dose: string, rounds: number | null, tracking: Tracking): ExecSet[] {
-  const t = dose.replace(/\(.*?\)/g, ' ');
-  const kg = /(\d+(?:[.,]\d+)?)\s*(?:kg|k)\b/i.exec(t);
-  const load = kg ? Number(kg[1]!.replace(',', '.')) : null;
-  const secs = secsIn(t);
-  const rest = t.replace(/(\d+(?:[.,]\d+)?)\s*(?:kg|k)\b/gi, ' ').replace(/(\d+)\s*:\s*(\d{2})\s*\w*/g, ' ').replace(/(\d+(?:[.,]\d+)?)\s*(?:min|mins|minutos|m|seg|segs|sec|s)\b/gi, ' ');
-  let sets = 1;
-  let reps: number | null = null;
-  const lead = /(\d{1,2})\s*[x×]\s*(\d+)/.exec(rest);
-  const trail = /(\d+)\s*\w*\s*[x×]\s*(\d{1,2})\b/.exec(rest);
-  if (lead) { sets = Number(lead[1]); reps = Number(lead[2]); }
-  else if (trail) { reps = Number(trail[1]); sets = Number(trail[2]); }
-  else {
-    const r = /(\d+)\s*(?:reps?|repes|r)?\b/.exec(rest);
-    if (r) reps = Number(r[1]);
-  }
-  if (secs != null && !lead && !trail && tracking !== 'dinamica') reps = null;
-  // Series escritas en la dosis ("4x6") mandan; si no, una por vuelta del bloque.
-  const total = Math.max(1, Math.min(20, lead || trail ? sets : rounds ?? 1));
-  return Array.from({ length: total }, (_, i) => ({ ...emptySet(i + 1), reps, load, secs }));
-}
-
 export function inferTracking(it: RoutineItem): Tracking {
   const c = it.capacity ?? null;
   if (c === 'resistencia') return 'aerobica';
@@ -48,6 +25,171 @@ export function inferTracking(it: RoutineItem): Tracking {
   if (c === 'control_motor') return 'control_motor';
   const d = it.dose || '';
   return secsIn(d) != null && !/\d\s*[x×]\s*\d|\d+\s*(?:reps?|r)\b/i.test(d) ? 'isometrica' : 'dinamica';
+}
+
+// ── anotar fácil: las series ya vienen cargadas con lo indicado ──
+
+type QField = 'reps' | 'load' | 'secs' | 'min' | 'zone';
+const QLABEL: Record<QField, string> = { reps: 'Reps', load: 'Kg', secs: 'Seg.', min: 'Min', zone: 'Zona' };
+const QSTEP: Record<QField, number> = { reps: 1, load: 2.5, secs: 5, min: 1, zone: 1 };
+
+/** Qué se anota en cada serie, según el tipo de ejercicio y lo que estaba indicado. */
+function quickFields(tracking: Tracking, sets: ExecSet[]): QField[] {
+  const anyReps = sets.some((x) => x.reps != null);
+  const anySecs = sets.some((x) => x.secs != null);
+  if (tracking === 'aerobica') return ['min', 'zone'];
+  if (tracking === 'pliometria') return ['reps'];
+  if (tracking === 'isometrica') return [...(anyReps ? ['reps' as const] : []), 'secs', 'load'];
+  if (tracking === 'dinamica') return ['reps', ...(anySecs ? ['secs' as const] : []), 'load'];
+  return anyReps && !anySecs ? ['reps'] : anyReps ? ['reps', 'secs'] : ['secs'];
+}
+
+const qGet = (x: ExecSet, f: QField): number | null =>
+  f === 'min' ? (x.secs == null ? null : Math.round((x.secs / 60) * 10) / 10) : f === 'zone' ? x.zone ?? null : x[f];
+const qSet = (f: QField, v: number | null): Partial<ExecSet> =>
+  f === 'min' ? { secs: v == null ? null : Math.round(v * 60) } : f === 'zone' ? { zone: v == null ? null : Math.max(1, Math.min(5, Math.round(v))) } : { [f]: v };
+
+function Stepper({ value, onChange, step, label, placeholder }: {
+  value: number | null; onChange: (v: number | null) => void; step: number; label: string; placeholder?: string;
+}) {
+  const [text, setText] = useState<string | null>(null);
+  const bump = (d: number) => {
+    const base = value ?? (placeholder ? Number(placeholder) : 0);
+    // Con el valor sugerido (lo último que hizo), el primer toque lo toma tal cual.
+    onChange(value == null && placeholder ? base : Math.max(0, Math.round((base + d) * 100) / 100));
+    setText(null);
+  };
+  return (
+    <div className="qn">
+      <button type="button" aria-label={`Menos ${label}`} onClick={() => bump(-step)}>−</button>
+      <input inputMode="decimal" aria-label={label} placeholder={placeholder ?? '—'} value={text ?? (value == null ? '' : String(value))}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => {
+          const t = e.target.value.replace(/[^0-9.,]/g, '');
+          setText(t);
+          const n = t.trim() === '' ? null : Number(t.replace(',', '.'));
+          if (n == null || !Number.isNaN(n)) onChange(n);
+        }}
+        onBlur={() => setText(null)} />
+      <button type="button" aria-label={`Más ${label}`} onClick={() => bump(step)}>+</button>
+    </div>
+  );
+}
+
+/**
+ * Series de un ejercicio, una por renglón. Cambiar un número en una serie lo
+ * cambia también en las siguientes que tenían el mismo (lo más común es hacer
+ * todas iguales); quitar una serie es un toque.
+ */
+export function QuickSets({ tracking, sets, onChange, lastLoad }: {
+  tracking: Tracking; sets: ExecSet[]; onChange: (s: ExecSet[]) => void; lastLoad?: number | null;
+}) {
+  const fields = quickFields(tracking, sets);
+  // Cada renglón es una serie; si venía anotada por lado, se muestra el lado.
+  const upd = (i: number, f: QField, v: number | null) => {
+    const old = qGet(sets[i]!, f);
+    onChange(sets.map((x, k) => (k === i || (k > i && qGet(x, f) === old) ? { ...x, ...qSet(f, v) } : x)));
+  };
+  const add = () => {
+    const last = sets[sets.length - 1];
+    const n = (last?.n ?? 0) + 1;
+    onChange([...sets, { ...(last ?? emptySet(n)), n, side: null, done: 'completa', note: null }]);
+  };
+  const remove = (i: number) => onChange(sets.filter((_, k) => k !== i));
+  return (
+    <div className="qs" style={{ ['--qf' as string]: fields.length }}>
+      {sets.length > 0 && (
+        <div className="qrow qhead" aria-hidden="true">
+          <span />
+          {fields.map((f) => <span key={f}>{tracking === 'pliometria' && f === 'reps' ? 'Contactos' : QLABEL[f]}</span>)}
+          <span />
+        </div>
+      )}
+      {sets.map((x, i) => (
+        <div className="qrow" key={`${x.n}-${x.side ?? ''}-${i}`}>
+          <span className="qi">{x.n}{x.side ? <small>{x.side === 'L' ? 'Izq' : 'Der'}</small> : null}</span>
+          {fields.map((f) => (
+            <Stepper key={f} label={`${QLABEL[f]} de la serie ${x.n}`} step={QSTEP[f]} value={qGet(x, f)}
+              placeholder={f === 'load' && lastLoad != null ? String(lastLoad) : undefined}
+              onChange={(v) => upd(i, f, v)} />
+          ))}
+          <button type="button" className="xbtn" aria-label={`Quitar la serie ${x.n}`} onClick={() => remove(i)}>{Icon.x}</button>
+        </div>
+      ))}
+      <button type="button" className="btn sm" onClick={add}>{Icon.plus} {tracking === 'aerobica' ? 'Otro tramo' : sets.length ? 'Otra serie' : 'Agregar una serie'}</button>
+    </div>
+  );
+}
+
+const liveSets = (sets: ExecSet[]) => sets.filter((x) => x.done !== 'no');
+export const skipped = (sets: ExecSet[]): boolean => sets.length > 0 && liveSets(sets).length === 0;
+
+/** "3×10 · 20 kg", "2 series", "No lo hice". */
+export function setsSummary(sets: ExecSet[]): string {
+  if (skipped(sets)) return 'No lo hice';
+  const live = liveSets(sets);
+  if (!live.length) return 'Sin series';
+  const n = new Set(live.map((x) => x.n)).size;
+  const one = (x: ExecSet): string => [x.reps != null ? `${x.reps}` : null, x.secs != null ? (x.secs >= 120 && x.secs % 60 === 0 ? `${x.secs / 60} min` : `${x.secs} s`) : null].filter(Boolean).join(' + ');
+  const parts = live.map(one);
+  const loads = [...new Set(live.map((x) => x.load).filter((v): v is number => v != null))];
+  const body = parts.every((p) => p === parts[0]) ? (parts[0] ? `${n}×${parts[0]}` : `${n} ${n === 1 ? 'serie' : 'series'}`) : parts.join(' · ');
+  return `${body}${loads.length === 1 ? ` · ${loads[0]} ${live.find((x) => x.load != null)?.unit ?? 'kg'}` : loads.length > 1 ? ` · ${Math.min(...loads)}–${Math.max(...loads)} kg` : ''}`;
+}
+
+/** Las series de partida de un ejercicio: lo indicado (del servidor) o una serie vacía. */
+export const planSetsOf = (data: RecordData | null, itemId: string): ExecSet[] =>
+  (data?.plan?.[itemId]?.sets?.length ? data.plan[itemId]!.sets : [emptySet(1)]).map((x) => ({ ...emptySet(x.n), ...x }));
+
+/** Marca todas las series como no hechas (cero explícito) o las devuelve a hechas. */
+export const markSkipped = (sets: ExecSet[], skip: boolean): ExecSet[] =>
+  (sets.length ? sets : [emptySet(1)]).map((x) => ({ ...x, done: skip ? 'no' as const : 'completa' as const }));
+
+/**
+ * Anotar un ejercicio en la misma rutina del alumno, sin abrir otra pantalla:
+ * series cargadas con lo indicado, se corrige lo que cambió y listo.
+ */
+export function QuickLog({ item, data, onSave, onCancel }: {
+  item: RoutineItem; data: RecordData | null;
+  onSave: (draft: ExecutionDraft) => Promise<void>; onCancel: () => void;
+}) {
+  const existing = data?.executions.find((e) => e.item_id === item.id);
+  const tracking = existing?.tracking ?? data?.plan?.[item.id]?.tracking ?? inferTracking(item);
+  const [sets, setSets] = useState<ExecSet[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    if (data && !sets) setSets(existing && !skipped(existing.sets) ? existing.sets : planSetsOf(data, item.id));
+  }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const last = data?.last?.[item.id];
+  if (!data || !sets) return <div className="qlog"><Skeleton /></div>;
+  if (existing?.source === 'coach') {
+    return <div className="qlog"><p className="hint" style={{ margin: 0 }}>Lo anotó tu profe: {setsSummary(existing.sets)}.</p></div>;
+  }
+  const send = async (list: ExecSet[]) => {
+    setBusy(true); setErr('');
+    try {
+      await onSave({
+        item_id: item.id, tracking, variant: existing?.variant ?? null, load_config: existing?.load_config ?? null,
+        assistance: existing?.assistance ?? null, body_mass_kg: existing?.body_mass_kg ?? null, sets: list, notes: existing?.notes ?? null,
+      });
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="qlog">
+      <p className="hint" style={{ margin: 0 }}>
+        Dejá lo que hiciste de verdad: cambiá los números o sacá una serie con la ✕.
+        {last ? ` La última vez (${shortDate(last.day)}): ${last.text}.` : ''}
+      </p>
+      <QuickSets tracking={tracking} sets={sets} onChange={setSets} lastLoad={last?.load_kg} />
+      {err && <p className="err">{err}</p>}
+      <div className="qacts">
+        <button type="button" className="btn ghost" disabled={busy} onClick={() => send(markSkipped(planSetsOf(data, item.id), true))}>No lo hice</button>
+        <button type="button" className="btn ghost" disabled={busy} onClick={onCancel}>Cerrar</button>
+        <button type="button" className="btn primary" disabled={busy || !sets.length} onClick={() => send(markSkipped(sets, false))}>{busy ? 'Guardando…' : <>{Icon.check} Listo</>}</button>
+      </div>
+    </div>
+  );
 }
 
 // ── campos por tipo de registro ──
@@ -137,56 +279,77 @@ function SetRows({ tracking, sets, onChange, unilateral, more }: {
 }
 
 interface ItemCtx { it: RoutineItem; rounds: number | null; block: string }
+/** plan: sin anotar (vale lo indicado) · edit: hay algo anotado o cambiado. */
+interface Draft extends ExecutionDraft { state: 'plan' | 'edit'; dirty: boolean }
 
-function ExerciseRecord({ ctx, draft, onChange, locked }: {
-  ctx: ItemCtx; draft: ExecutionDraft; onChange: (d: ExecutionDraft) => void; locked?: string;
+function ExerciseRecord({ ctx, draft, onChange, locked, coach, planSets, last }: {
+  ctx: ItemCtx; draft: Draft; onChange: (d: Draft) => void; locked?: string; coach: boolean;
+  planSets: ExecSet[]; last?: { day: string; text: string; load_kg: number | null };
 }) {
-  const [open, setOpen] = useState(draft.sets.length > 0);
+  const [open, setOpen] = useState(false);
+  const [detail, setDetail] = useState(draft.sets.some((s) => s.side || s.rpe != null || s.rir != null || s.pain != null || s.rom));
   const [more, setMore] = useState(draft.sets.some((s) => s.rpe != null || s.rir != null || s.pain != null || s.rom));
   const unilateral = draft.sets.some((s) => s.side);
-  const set = (p: Partial<ExecutionDraft>) => onChange({ ...draft, ...p });
+  const set = (p: Partial<Draft>) => onChange({ ...draft, ...p, state: 'edit', dirty: true });
   const toggleSides = () => {
     if (unilateral) set({ sets: draft.sets.filter((s) => s.side !== 'R').map((s) => ({ ...s, side: null })) });
     else set({ sets: draft.sets.flatMap((s) => [{ ...s, side: 'L' as const }, { ...s, side: 'R' as const }]) });
   };
-  const copyRx = () => {
-    const base = setsFromDose(ctx.it.dose, ctx.rounds, draft.tracking);
-    set({ sets: unilateral ? base.flatMap((s) => [{ ...s, side: 'L' as const }, { ...s, side: 'R' as const }]) : base });
-  };
-  const n = new Set(draft.sets.map((s) => s.n)).size;
+  const isSkipped = draft.state === 'edit' && skipped(draft.sets);
+  const n = new Set(liveSets(draft.sets).map((s) => s.n)).size;
   return (
     <div className={`xrec${open ? ' open' : ''}`}>
       <button type="button" className="xrec-h" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="fw">
           <b>{ctx.it.who ? `${ctx.it.who}: ` : ''}{ctx.it.name}</b>
           <small>Indicado: {ctx.it.dose || '—'}{ctx.rounds ? ` · ${ctx.rounds} vueltas` : ''}</small>
+          {draft.state === 'edit' && !isSkipped && <small className="did">Anotado: {setsSummary(draft.sets)}</small>}
         </span>
-        <span className={`pill${n ? ' ok' : ''}`}>{n ? `${n} ${n === 1 ? 'serie' : 'series'}` : 'Sin registrar'}</span>
+        <span className={`pill${draft.state === 'plan' ? '' : isSkipped ? ' low' : ' ok'}`}>
+          {draft.state === 'plan' ? 'Según lo indicado' : isSkipped ? (coach ? 'No lo hizo' : 'No lo hice') : `${n} ${n === 1 ? 'serie' : 'series'}`}
+        </span>
       </button>
-      {open && locked && <p className="hint">{locked}</p>}
+      {open && locked && <p className="hint" style={{ margin: '0 12px 12px' }}>{locked}</p>}
       {open && !locked && (
         <div className="xrec-b">
-          <div className="xrec-opts">
-            <select aria-label="Tipo de registro" value={draft.tracking} onChange={(e) => set({ tracking: e.target.value as Tracking })}>
-              {TRACKINGS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-            </select>
-            <select aria-label="Equipamiento" value={draft.load_config ?? ''} onChange={(e) => set({ load_config: (e.target.value || null) as LoadConfig | null })}>
-              <option value="">Equipamiento…</option>
-              {LOAD_CONFIGS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-            </select>
-            <input aria-label="Variante" placeholder="Variante (opcional)" value={draft.variant ?? ''} maxLength={80} onChange={(e) => set({ variant: e.target.value || null })} />
-          </div>
-          {draft.tracking === 'control_motor' && (
-            <input className="full" aria-label="Asistencia" placeholder="Asistencia (ej.: con apoyo de una mano)" value={draft.assistance ?? ''} maxLength={80}
-              onChange={(e) => set({ assistance: e.target.value || null })} />
+          {last && <p className="hint" style={{ margin: 0 }}>La última vez ({shortDate(last.day)}): {last.text}.</p>}
+          {isSkipped ? (
+            <p className="hint" style={{ margin: 0 }}>Queda anotado que no se hizo: cuenta como cero, no como lo indicado.</p>
+          ) : detail ? (
+            <>
+              <div className="xrec-opts">
+                <select aria-label="Tipo de registro" value={draft.tracking} onChange={(e) => set({ tracking: e.target.value as Tracking })}>
+                  {TRACKINGS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                </select>
+                <select aria-label="Equipamiento" value={draft.load_config ?? ''} onChange={(e) => set({ load_config: (e.target.value || null) as LoadConfig | null })}>
+                  <option value="">Equipamiento…</option>
+                  {LOAD_CONFIGS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                </select>
+                <input aria-label="Variante" placeholder="Variante (opcional)" value={draft.variant ?? ''} maxLength={80} onChange={(e) => set({ variant: e.target.value || null })} />
+              </div>
+              {draft.tracking === 'control_motor' && (
+                <input className="full" aria-label="Asistencia" placeholder="Asistencia (ej.: con apoyo de una mano)" value={draft.assistance ?? ''} maxLength={80}
+                  onChange={(e) => set({ assistance: e.target.value || null })} />
+              )}
+              <div className="xrec-tools">
+                <label className="chk-inline"><input type="checkbox" checked={unilateral} onChange={toggleSides} /> Cada lado por separado</label>
+                <label className="chk-inline"><input type="checkbox" checked={more} onChange={() => setMore(!more)} /> Esfuerzo (RIR), dolor y más</label>
+              </div>
+              <SetRows tracking={draft.tracking} sets={draft.sets} unilateral={unilateral} more={more} onChange={(sets) => set({ sets })} />
+            </>
+          ) : (
+            <QuickSets tracking={draft.tracking} sets={draft.sets} lastLoad={last?.load_kg} onChange={(sets) => set({ sets })} />
           )}
           <div className="xrec-tools">
-            {!draft.sets.length && <button type="button" className="btn sm" onClick={copyRx}>{Icon.copyPrev} Igual que lo indicado</button>}
-            <label className="chk-inline"><input type="checkbox" checked={unilateral} onChange={toggleSides} /> Cada lado por separado</label>
-            <label className="chk-inline"><input type="checkbox" checked={more} onChange={() => setMore(!more)} /> Esfuerzo, dolor y más</label>
+            <button type="button" className="btn sm" onClick={() => set({ sets: markSkipped(isSkipped ? draft.sets : planSets, !isSkipped) })}>
+              {isSkipped ? (coach ? 'Sí lo hizo' : 'Sí lo hice') : coach ? 'No lo hizo' : 'No lo hice'}
+            </button>
+            {draft.state === 'edit' && (
+              <button type="button" className="btn sm ghost" onClick={() => onChange({ ...draft, sets: planSets, notes: null, state: 'plan', dirty: true })}>Volver a lo indicado</button>
+            )}
+            {coach && !isSkipped && <label className="chk-inline"><input type="checkbox" checked={detail} onChange={() => setDetail(!detail)} /> Más detalle</label>}
           </div>
-          <SetRows tracking={draft.tracking} sets={draft.sets} unilateral={unilateral} more={more} onChange={(sets) => set({ sets })} />
-          <textarea rows={2} className="full" placeholder={draft.tracking === 'control_motor' ? 'Tarea, criterios de ejecución, observaciones' : 'Observaciones (opcional)'}
+          <textarea rows={2} className="full" placeholder={draft.tracking === 'control_motor' ? 'Tarea, criterios de ejecución, observaciones' : 'Nota (opcional)'}
             value={draft.notes ?? ''} maxLength={500} onChange={(e) => set({ notes: e.target.value || null })} />
         </div>
       )}
@@ -235,7 +398,9 @@ export function ResponseFields({ value, onChange, you }: { value: ResponseDraft;
         <label htmlFor="r-st">¿Cómo quedó?</label>
         <select id="r-st" value={value.status ?? ''} onChange={(e) => set({ status: (e.target.value || null) as ResponseDraft['status'] })}>
           <option value="">Sin indicar</option><option value="completa">Completa</option><option value="parcial">Parcial</option><option value="modificada">Modificada</option>
+          {!you && <option value="anulada">No la hizo (anular)</option>}
         </select>
+        {value.status === 'anulada' && <small>La sesión deja de contar como hecha para este alumno. La rutina y lo previsto no se borran.</small>}
       </div>
       <div className="field full">
         <label className="chk-inline"><input type="checkbox" checked={more} onChange={() => setMore(!more)} /> Fatiga, dolor y recuperación</label>
@@ -262,9 +427,9 @@ export function ResponseFields({ value, onChange, you }: { value: ResponseDraft;
 
 // ── hoja completa: lo realizado en una sesión ──
 
-const toDraft = (e: Execution): ExecutionDraft => ({
+const toDraft = (e: Execution): Draft => ({
   item_id: e.item_id, tracking: e.tracking, variant: e.variant, load_config: e.load_config, assistance: e.assistance,
-  body_mass_kg: e.body_mass_kg, sets: e.sets, notes: e.notes,
+  body_mass_kg: e.body_mass_kg, sets: e.sets, notes: e.notes, state: 'edit', dirty: false,
 });
 
 export function RecordSheet({ session, studentId, studentName, mode, onClose, onSaved, toast, only }: {
@@ -274,7 +439,7 @@ export function RecordSheet({ session, studentId, studentName, mode, onClose, on
   only?: string;
 }) {
   const [data, setData] = useState<RecordData | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, ExecutionDraft>>({});
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [resp, setResp] = useState<ResponseDraft>(emptyResponse());
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -291,8 +456,10 @@ export function RecordSheet({ session, studentId, studentName, mode, onClose, on
     load.then((r) => {
       setData(r);
       const by = new Map(r.executions.map((e) => [e.item_id, e]));
-      setDrafts(Object.fromEntries(items.map(({ it }) => [it.id, by.get(it.id) ? toDraft(by.get(it.id)!) : {
-        item_id: it.id, tracking: inferTracking(it), variant: null, load_config: null, assistance: null, body_mass_kg: null, sets: [], notes: null,
+      // Sin registro, cada ejercicio arranca con las series de lo indicado: sólo se toca lo que cambió.
+      setDrafts(Object.fromEntries(items.map(({ it }): [string, Draft] => [it.id, by.get(it.id) ? toDraft(by.get(it.id)!) : {
+        item_id: it.id, tracking: r.plan?.[it.id]?.tracking ?? inferTracking(it), variant: null, load_config: null, assistance: null, body_mass_kg: null,
+        sets: planSetsOf(r, it.id), notes: null, state: 'plan', dirty: false,
       }])));
       if (r.response) {
         const { srpe, duration_min, status, fatigue, soreness, pain, pain_area, recovery, note } = r.response;
@@ -306,8 +473,10 @@ export function RecordSheet({ session, studentId, studentName, mode, onClose, on
   const save = async () => {
     setBusy(true); setErr('');
     try {
-      const executions = Object.values(drafts).filter((d) => d.sets.length || d.notes || existing.has(d.item_id))
-        .filter((d) => !(mode === 'client' && existing.get(d.item_id)?.source === 'coach'));
+      // Sólo viaja lo que se tocó. «Volver a lo indicado» borra el registro de ese ejercicio.
+      const executions: ExecutionDraft[] = Object.values(drafts).filter((d) => d.dirty && (d.state === 'edit' || existing.has(d.item_id)))
+        .filter((d) => !(mode === 'client' && existing.get(d.item_id)?.source === 'coach'))
+        .map(({ state, dirty: _dirty, ...d }) => (state === 'plan' ? { ...d, sets: [], notes: null } : d));
       const body = { executions, response: only ? undefined : resp, reason: reason.trim() || null };
       const r = mode === 'coach' ? await coachApi.saveRecord(session.id, studentId, body) : await studentApi.saveRecord(session.id, body);
       toast(r.skipped?.length ? 'Guardado. Lo que registró tu profe no se cambió.' : 'Registro guardado');
@@ -320,14 +489,15 @@ export function RecordSheet({ session, studentId, studentName, mode, onClose, on
     <Sheet title={only ? 'Anotar lo que hiciste' : mode === 'coach' ? `Lo realizado · ${firstName(studentName)}` : 'Lo que hiciste'} onClose={onClose}>
       <p className="hint" style={{ margin: 0 }}>
         {shortDate(session.date)}{session.title ? ` · ${session.title}` : ''}. {mode === 'coach'
-          ? 'No hace falta completar esto: la carga ya se toma de la planificación. Usalo sólo si algo salió distinto; lo que anotes acá reemplaza a lo planificado en ese ejercicio.'
-          : 'Anotá lo que hiciste de verdad: lo que no se completa queda vacío, no en cero.'}
+          ? 'No hace falta completar esto: la carga ya se toma de lo indicado. Tocá sólo el ejercicio que salió distinto: cambiá los números, sacá una serie o marcá que no se hizo.'
+          : 'Cada ejercicio ya viene con lo indicado. Tocá sólo los que hiciste distinto: cambiá los números, sacá una serie con la ✕ o marcá «No lo hice».'}
       </p>
       {!data && !err ? <Skeleton /> : (
         <>
           <div className="xrecs">
             {items.map((c) => drafts[c.it.id] && (
-              <ExerciseRecord key={c.it.id} ctx={c} draft={drafts[c.it.id]!}
+              <ExerciseRecord key={c.it.id} ctx={c} draft={drafts[c.it.id]!} coach={mode === 'coach'}
+                planSets={planSetsOf(data, c.it.id)} last={data?.last?.[c.it.id]}
                 locked={mode === 'client' && existing.get(c.it.id)?.source === 'coach' ? 'Lo registró tu profe.' : undefined}
                 onChange={(d) => setDrafts((p) => ({ ...p, [c.it.id]: d }))} />
             ))}

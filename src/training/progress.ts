@@ -10,6 +10,7 @@
  * → long bridge SL).
  */
 import { CAPACITIES, CapacityId } from './capacities';
+import { Laterality, MuscleSet } from './classify';
 import { doseOf, exerciseName, firstName, fold } from './parser';
 import { exerciseGroups, itemText, Routine, RoutineItem } from './routine';
 
@@ -107,7 +108,12 @@ export interface SessionForProgress {
 }
 
 /** Metadatos de la biblioteca: nombre elegido por el coach y capacidad. */
-export type ExerciseInfo = (key: string, name: string) => { name?: string; capacity: CapacityId | null; video?: string | null; easier?: string | null };
+export type ExerciseInfo = (key: string, name: string, day?: string) => {
+  name?: string; capacity: CapacityId | null; video?: string | null; easier?: string | null;
+  /** Carga: clasificación que rige en la fecha pedida (o la actual). */
+  pattern?: string | null; laterality?: Laterality | null; muscles?: MuscleSet | null;
+  contacts_per_rep?: number | null; applies?: boolean; muscles_auto?: boolean;
+};
 
 // Variantes: lo que hace más fácil o más difícil el mismo movimiento.
 const EASIER = /\b(con anillas|anillas|rings?|asistid[oa]s?|assisted|con apoyo|apoyad[oa]s?|con banda|banda|band|trx|de rodillas|rodillas|knees?|inclinad[oa]s?|incline[d]?|regresion|bilateral|2 piernas|dos piernas|double leg|2 legs?)\b/g;

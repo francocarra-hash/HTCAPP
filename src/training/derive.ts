@@ -29,7 +29,7 @@ const num = (s: string): number => Number(s.replace(',', '.'));
 const maxOf = (xs: number[]): number | null => (xs.length ? Math.max(...xs) : null);
 
 const emptySet = (n: number): ExecSet => ({
-  n, side: null, reps: null, load: null, unit: 'kg', secs: null, dist_m: null, height_cm: null, velocity: null, power: null, hr: null,
+  n, side: null, reps: null, load: null, unit: 'kg', secs: null, dist_m: null, height_cm: null, velocity: null, power: null, hr: null, zone: null,
   rpe: null, rir: null, rest_s: null, rom: null, tempo: null, pain: null, done: 'completa', note: null,
 });
 
@@ -47,13 +47,16 @@ export function doseText(it: RoutineItem): string {
   return lead && !/^\d+\s*\//.test(t) ? lead[1]! : '';
 }
 
-interface Segment { reps: number | null; secs: number | null; load: number | null; sets: number | null }
+interface Segment { reps: number | null; secs: number | null; load: number | null; sets: number | null; zone: number | null }
 
 /** Una parte de la dosis: "3x8 20kg", "30s+10r", "1:30m", "12". */
 function parseSegment(raw: string): Segment {
   let t = raw.replace(/(\d)([a-z]+)[x×](\d)/gi, '$1$2 x$3');
   const kg: number[] = [];
   const secs: number[] = [];
+  let zone: number | null = null;
+  // "Z2", "zona 2": la zona de intensidad del tramo, no una repetición.
+  t = t.replace(/\b(?:z|zona\s*)([1-5])\b/gi, (_m, a: string) => { zone = Number(a); return ' '; });
   t = t.replace(/(\d+(?:[.,]\d+)?)\s*(?:kg|k)\b/gi, (_m, a: string) => { kg.push(num(a)); return ' '; });
   t = t.replace(/(\d+)\s*:\s*(\d{2})\s*(?:min|mins|m)?\b/gi, (_m, a: string, b: string) => { secs.push(Number(a) * 60 + Number(b)); return ' '; });
   t = t.replace(/(\d+(?:[.,]\d+)?)\s*(?:min|mins|minutos|m)\b/gi, (_m, a: string) => { secs.push(Math.round(num(a) * 60)); return ' '; });
@@ -62,7 +65,7 @@ function parseSegment(raw: string): Segment {
   // Lo que queda son repeticiones; el número de series ("3x") no es una repetición.
   const rest = sets != null ? t.replace(/(?:^|\s)\d{1,2}\s*[x×]\s*(?=\d)/, ' ').replace(/[x×]\s*\d{1,2}\b/, ' ') : t;
   const reps = [...rest.matchAll(/(\d+)\s*(?:reps?|repes|r)?\b/gi)].map((m) => Number(m[1])).filter((n) => n > 0 && n <= 1000);
-  return { reps: maxOf(reps), secs: maxOf(secs), load: maxOf(kg), sets };
+  return { reps: maxOf(reps), secs: maxOf(secs), load: maxOf(kg), sets, zone };
 }
 
 /**
@@ -81,7 +84,7 @@ export function setsFromPlan(dose: string, rounds: number | null): ExecSet[] {
     list = [...withValue];
     while (list.length < Math.min(20, rounds ?? 0)) list.push(list[list.length - 1]!);
   } else {
-    const one = withValue[0] ?? segs[0] ?? { reps: null, secs: null, load: null, sets: null };
+    const one = withValue[0] ?? segs[0] ?? { reps: null, secs: null, load: null, sets: null, zone: null };
     const n = Math.max(1, Math.min(20, one.sets ?? rounds ?? 1));
     list = Array.from({ length: n }, () => one);
   }
@@ -89,12 +92,12 @@ export function setsFromPlan(dose: string, rounds: number | null): ExecSet[] {
   let load = segs.find((s) => s.load != null)?.load ?? null;
   return list.slice(0, 20).map((s, i) => {
     if (s.load != null) load = s.load;
-    return { ...emptySet(i + 1), reps: s.reps, secs: s.secs, load };
+    return { ...emptySet(i + 1), reps: s.reps, secs: s.secs, load, zone: s.zone };
   });
 }
 
 /** Tipo de registro según la capacidad y lo que se pudo leer. */
-function trackingOf(capacity: ReturnType<ExerciseInfo>['capacity'], dose: string, sets: ExecSet[]): Tracking {
+export function trackingOf(capacity: ReturnType<ExerciseInfo>['capacity'], dose: string, sets: ExecSet[]): Tracking {
   const t = inferTracking(capacity, dose);
   if (t !== 'dinamica') return t;
   return sets.some((s) => s.secs != null) && sets.every((s) => s.reps == null) ? 'isometrica' : 'dinamica';

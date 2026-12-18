@@ -2,9 +2,10 @@ import { req } from '../api';
 
 // ── capacidades (mismo orden y colores en toda la app) ──────────────────────
 
-export type CapacityId = 'fuerza' | 'reactividad' | 'movilidad' | 'estabilidad' | 'control_motor' | 'resistencia';
+export type CapacityId = 'fuerza' | 'potencia' | 'reactividad' | 'movilidad' | 'estabilidad' | 'control_motor' | 'resistencia';
 export const CAPACITIES: Array<{ id: CapacityId; label: string; short: string }> = [
   { id: 'fuerza', label: 'Fuerza', short: 'Fuerza' },
+  { id: 'potencia', label: 'Potencia', short: 'Potencia' },
   { id: 'reactividad', label: 'Reactividad', short: 'Reactiv.' },
   { id: 'movilidad', label: 'Movilidad', short: 'Movilidad' },
   { id: 'estabilidad', label: 'Estabilidad', short: 'Estabil.' },
@@ -19,6 +20,10 @@ export const CAP_INFO: Record<CapacityId, { def: string; ref: string }> = {
   fuerza: {
     def: 'Capacidad de los músculos de generar tensión para vencer, sostener o frenar una resistencia: el propio peso, una carga o el suelo.',
     ref: 'Suchomel, Nimphius y Stone, 2016 (Sports Medicine)',
+  },
+  potencia: {
+    def: 'Capacidad de producir fuerza a alta velocidad: mover una carga, o el propio cuerpo, lo más rápido posible en cada repetición.',
+    ref: 'Cormie, McGuigan y Newton, 2011 (Sports Medicine)',
   },
   reactividad: {
     def: 'Capacidad de producir fuerza rápido después de un estiramiento breve, aprovechando el ciclo estiramiento-acortamiento: rebotar, saltar, cambiar de dirección.',
@@ -65,7 +70,10 @@ export interface QualityEntry {
 export type BlockKind = 'list' | 'circuit' | 'superset' | 'notes';
 export interface RoutineItem { id: string; name: string; dose: string; who?: string; capacity?: CapacityId | null; video?: string | null }
 export interface RoutineGroup { id: string; items: RoutineItem[] }
-export interface RoutineBlock { id: string; kind: BlockKind; title: string; rounds: number | null; groups: RoutineGroup[] }
+export interface RoutineBlock { id: string; kind: BlockKind; title: string; rounds: number | null; groups: RoutineGroup[]; /** Entrada en calor: no suma a la carga. */ warmup?: boolean }
+/** Igual que en el servidor: lo marcado gana; si no, se deduce del título del bloque. */
+export const isWarmup = (b: Pick<RoutineBlock, 'title' | 'warmup'>): boolean =>
+  b.warmup ?? /(entrada en calor|calentamiento|warm ?-?up)/.test(fold(b.title));
 export interface Routine { blocks: RoutineBlock[]; note?: string | null }
 
 export const KIND_LABEL: Record<BlockKind, string> = {
@@ -296,6 +304,17 @@ export interface ExerciseEntry {
   key: string; name: string; capacity: CapacityId | null; capacity_source: 'coach' | 'auto' | null;
   description: string | null; video_url: string | null; easier_key?: string | null; custom: boolean; uses: number; students: string[];
   last_date: string | null; last_text: string | null;
+  /** Carga: patrón principal, lateralidad, músculos, contactos por repetición y si el renglón cuenta. */
+  pattern: string | null; pattern_source: 'coach' | 'auto' | null;
+  laterality: 'bilateral' | 'unilateral' | null; laterality_source: 'coach' | 'auto' | null;
+  muscles: { main: string[]; secondary: string[] } | null; muscles_source: 'coach' | 'auto' | null;
+  contacts_per_rep: number | null; applies: boolean;
+}
+export interface Option { id: string; label: string }
+export interface ExerciseBody {
+  name: string; capacity: CapacityId | null; description?: string | null; video_url?: string | null; easier_key?: string | null;
+  pattern?: string | null; laterality?: 'bilateral' | 'unilateral' | null; muscles?: { main: string[]; secondary: string[] } | null;
+  contacts_per_rep?: number | null; applies?: boolean; scope?: 'siempre' | 'desde_hoy';
 }
 
 export interface ActivityItem {
@@ -321,11 +340,13 @@ export const LOAD_CONFIGS: Array<[LoadConfig, string]> = [
 export interface ExecSet {
   n: number; side: 'L' | 'R' | null; reps: number | null; load: number | null; unit: 'kg' | 'lb'; secs: number | null;
   dist_m: number | null; height_cm: number | null; velocity: number | null; power: number | null; hr: number | null;
+  /** Zona de intensidad del tramo aeróbico (1 a 5). */
+  zone?: number | null;
   rpe: number | null; rir: number | null; rest_s: number | null; rom: string | null; tempo: string | null; pain: number | null;
   done: 'completa' | 'parcial' | 'no'; note: string | null;
 }
 export const emptySet = (n: number, side: 'L' | 'R' | null = null): ExecSet => ({
-  n, side, reps: null, load: null, unit: 'kg', secs: null, dist_m: null, height_cm: null, velocity: null, power: null, hr: null,
+  n, side, reps: null, load: null, unit: 'kg', secs: null, dist_m: null, height_cm: null, velocity: null, power: null, hr: null, zone: null,
   rpe: null, rir: null, rest_s: null, rom: null, tempo: null, pain: null, done: 'completa', note: null,
 });
 export interface ExecutionDraft {
@@ -338,7 +359,7 @@ export interface Execution extends ExecutionDraft {
   source: 'coach' | 'client'; data_quality: 'completo' | 'incompleto'; version: number; created_at: string; updated_at: string;
 }
 export interface ResponseDraft {
-  srpe: number | null; duration_min: number | null; status: 'completa' | 'parcial' | 'modificada' | null;
+  srpe: number | null; duration_min: number | null; status: 'completa' | 'parcial' | 'modificada' | 'anulada' | null;
   fatigue: number | null; soreness: number | null; pain: number | null; pain_area: string | null; recovery: number | null; note: string | null;
 }
 export const emptyResponse = (): ResponseDraft => ({
@@ -349,7 +370,71 @@ export interface ChangeEntry {
   id: string; entity: 'execution' | 'response' | 'session'; action: 'create' | 'update' | 'delete'; actor: string;
   reason: string | null; at: string; before: unknown; after: unknown;
 }
-export interface RecordData { executions: Execution[]; response: SessionResponse | null; changes?: ChangeEntry[]; skipped?: string[] }
+export interface RecordData {
+  executions: Execution[]; response: SessionResponse | null; changes?: ChangeEntry[]; skipped?: string[];
+  /** Las series que salen de lo indicado en cada ejercicio (para no escribirlas de cero). */
+  plan?: Record<string, { tracking: Tracking; sets: ExecSet[] }>;
+  /** Lo último que hizo en ese ejercicio. */
+  last?: Record<string, { day: string; text: string; load_kg: number | null }>;
+}
+// ── carga v2: trabajo por capacidad y patrón ────────────────────────────────
+
+export type LoadClass = CapacityId | 'sin_clasificar';
+export type PeriodKind = 'semana' | '7d' | '28d' | 'mes' | 'todo';
+export type LoadOrigin = 'confirmado' | 'plan' | 'previsto';
+export type LoadSessionState = 'hecha' | 'futura' | 'pendiente' | 'ausente' | 'anulada';
+export interface LoadUnits { sets: number; partial: number; reps: number; secs: number; dyn_sets: number; timed_sets: number; contacts: number | null; volume_kg: number; zone_s: Record<string, number> }
+export interface LoadRound {
+  n: number; reps: number | null; load_kg: number | null; secs: number | null; rir: number | null; rpe: number | null; zone: number | null;
+  sides: { L?: { reps: number | null; load_kg: number | null; secs: number | null }; R?: { reps: number | null; load_kg: number | null; secs: number | null } } | null;
+  partial: boolean; done: 'completa' | 'parcial' | 'no';
+}
+export interface LoadLine {
+  id: string; session_id: string; day: string; item_id: string; exercise_key: string; name: string; block: string; dose: string;
+  cls: LoadClass; pattern: string | null; laterality: string | null; muscles: { main: string[]; secondary: string[] } | null;
+  tracking: Tracking; origin: LoadOrigin; why: 'futura' | 'pendiente' | 'ausente' | 'anulada' | 'omitido' | null;
+  excluded: 'calentamiento' | 'no_aplica' | null; planned: LoadUnits; done: LoadUnits | null; rounds: LoadRound[];
+  source: 'coach' | 'client' | null; notes: string | null;
+}
+export interface LoadMetric {
+  id: 'sets' | 'min' | 'days' | 'hold_s' | 'dyn_sets' | 'sessions' | 'contacts' | 'reps'; label: string; unit: string;
+  done: number | null; planned: number | null; confirmed: number; from_plan: number; prev: number | null;
+  coverage: { have: number; of: number; what: string } | null;
+}
+export interface LoadPattern { id: string; label: string; done: number; planned: number; confirmed: number; from_plan: number; partial: number }
+export interface LoadExercise {
+  key: string; name: string; pattern: string | null; pattern_label: string | null; done: number; planned: number;
+  confirmed: number; from_plan: number; sessions: number; last_day: string; last: string; last_done: boolean;
+}
+export interface CapacityLoad {
+  id: LoadClass; label: string; metrics: LoadMetric[];
+  lines: { done: number; planned: number; confirmed: number; from_plan: number };
+  volume_kg: number; zones: Array<{ zone: number; min: number }> | null;
+  patterns: LoadPattern[] | null; muscles: Array<{ id: string; label: string; direct: number; estimated: number }> | null;
+  muscles_suggested: number; exercises: LoadExercise[];
+}
+export interface LoadWork { sets: number; reps: number; hold_s: number; aerobic_s: number; volume_kg: number }
+export interface LoadTableRow { key: string; from: string; to: string; days: string[]; sessions: number; work: Record<string, LoadWork>; minutes: number | null; srpe_load: number | null }
+export interface EvoPoint { key: string; from: string; to: string; value: number | null; sessions: Array<{ id: string; day: string }> }
+export interface EvoMetric { id: string; label: string; unit: string; weekly: EvoPoint[]; monthly: EvoPoint[] }
+export interface LoadPeriod { kind: PeriodKind; from: string; to: string; cut: string; prev: { from: string; to: string } | null; prev_anchor: string | null; next_anchor: string | null }
+export interface LoadSessionRow { id: string; date: string; title: string | null; state: LoadSessionState; lines: number; confirmed: number; from_plan: number }
+export interface Load {
+  today: string; period: LoadPeriod;
+  sessions: { done: number; with_plan: number; with_records: number; planned_only: number; annulled: number; list: LoadSessionRow[] };
+  capacities: CapacityLoad[];
+  reconcile: {
+    lines: number; sets: number; exercises: number; in_capacities: { lines: number; sets: number };
+    unclassified: { lines: number; sets: number; names: string[] }; not_applicable: { lines: number; sets: number; names: string[] };
+    warmup: { lines: number; sets: number };
+  };
+  table: { sessions: LoadTableRow[]; weeks: LoadTableRow[]; months: LoadTableRow[] };
+  evolution: { global: EvoMetric[]; by_capacity: Record<string, EvoMetric[]>; by_pattern: Record<string, EvoMetric[]> };
+  secondary_factor: number;
+}
+export interface LoadLines { period: LoadPeriod; lines: LoadLine[]; quality: Record<string, { day: string; score: number; note: string | null }> }
+export interface LineFilter { capacity?: string; pattern?: string; muscle?: string; exercise?: string; session?: string }
+
 /** Escala CR-10 de esfuerzo percibido de la sesión (sRPE). */
 export const SRPE_LABEL = ['Reposo', 'Muy, muy fácil', 'Fácil', 'Moderado', 'Algo duro', 'Duro', '', 'Muy duro', '', '', 'Máximo'];
 export type ChangeCategory = 'progresar' | 'mantener' | 'reducir' | 'cambiar_ejercicios' | 'adaptar';
@@ -438,10 +523,10 @@ export const coachApi = {
   updateSession: (id: string, body: { date?: string; title?: string | null; status?: 'planned' | 'done'; participant_ids?: string[]; routine?: Routine; change_category?: ChangeCategory | null; change_reason?: string | null }) =>
     req<{ session: Session }>(`/training/sessions/${id}`, json('PATCH', body)),
   deleteSession: (id: string) => req<{ ok: true }>(`/training/sessions/${id}`, json('DELETE')),
-  exercises: () => req<{ exercises: ExerciseEntry[] }>('/training/exercises'),
-  createExercise: (body: { name: string; capacity: CapacityId | null; description?: string | null; video_url?: string | null; easier_key?: string | null }) =>
+  exercises: () => req<{ exercises: ExerciseEntry[]; patterns?: Option[]; muscles?: Option[] }>('/training/exercises'),
+  createExercise: (body: ExerciseBody) =>
     req<{ exercise: unknown }>('/training/exercises', json('POST', body)),
-  saveExercise: (key: string, body: { name: string; capacity: CapacityId | null; description?: string | null; video_url?: string | null; easier_key?: string | null }) =>
+  saveExercise: (key: string, body: ExerciseBody) =>
     req<{ exercise: unknown }>(`/training/exercises/${encodeURIComponent(key)}`, json('PUT', body)),
   activity: () => req<{ items: ActivityItem[]; unseen: number }>('/training/activity'),
   activitySeen: () => req<{ ok: true }>('/training/activity/seen', json('POST', {})),
@@ -474,6 +559,10 @@ export const coachApi = {
     req<{ entry: QualityEntry }>(`/training/students/${id}/quality`, json('POST', body)),
   deleteQuality: (id: string) => req<{ ok: true }>(`/training/quality/${id}`, json('DELETE')),
   monitoring: (id: string) => req<{ monitoring: Monitoring }>(`/training/students/${id}/monitoring`),
+  load: (id: string, period: PeriodKind, anchor: string | null) =>
+    req<{ load: Load }>(`/training/students/${id}/load?period=${period}${anchor ? `&anchor=${anchor}` : ''}`),
+  loadLines: (id: string, period: PeriodKind, anchor: string | null, f: LineFilter) =>
+    req<LoadLines>(`/training/students/${id}/load/lines?${new URLSearchParams({ period, ...(anchor ? { anchor } : {}), ...(Object.fromEntries(Object.entries(f).filter(([, v]) => v !== undefined)) as Record<string, string>) }).toString()}`),
   record: (sessionId: string, studentId: string) => req<RecordData>(`/training/sessions/${sessionId}/record/${studentId}`),
   saveRecord: (sessionId: string, studentId: string, body: { executions: ExecutionDraft[]; response?: ResponseDraft | null; reason?: string | null }) =>
     req<RecordData>(`/training/sessions/${sessionId}/record/${studentId}`, json('PUT', body)),

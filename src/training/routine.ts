@@ -23,7 +23,15 @@ export interface RoutineItem {
   who?: string;
 }
 export interface RoutineGroup { id: string; items: RoutineItem[] }
-export interface RoutineBlock { id: string; kind: BlockKind; title: string; rounds: number | null; groups: RoutineGroup[] }
+export interface RoutineBlock {
+  id: string; kind: BlockKind; title: string; rounds: number | null; groups: RoutineGroup[];
+  /** Entrada en calor: se muestra igual, pero no suma al volumen de la carga. Sin definir, se deduce del título. */
+  warmup?: boolean;
+}
+
+/** Un bloque es entrada en calor si el profe lo marcó o, si no dijo nada, si el título lo dice. */
+export const isWarmup = (b: Pick<RoutineBlock, 'title' | 'warmup'>): boolean =>
+  b.warmup ?? /(entrada en calor|calentamiento|warm ?-?up)/.test(fold(b.title));
 export interface Routine { blocks: RoutineBlock[]; note?: string | null }
 
 /** Largo máximo de un ejercicio o una nota (antes 140: no alcanzaba para una indicación completa). */
@@ -37,6 +45,7 @@ export const RoutineSchema = z.object({
         kind: z.enum(['list', 'circuit', 'superset', 'notes']),
         title: z.string().trim().max(120, 'El nombre del bloque no puede pasar los 120 caracteres.'),
         rounds: z.number().int().min(1).max(30).nullable(),
+        warmup: z.boolean().optional(),
         groups: z
           .array(
             z.object({

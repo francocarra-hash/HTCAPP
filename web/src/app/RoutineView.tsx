@@ -2,9 +2,10 @@ import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CAP_LABEL, CapacityId, capacityMix, checkableItems, Completion, firstName, fold, groupLabels, itemText, KIND_LABEL, longDate,
   Routine, RoutineBlock, RoutineItem, routineSummary, Session, shortDate, studentApi, timeAgo, cap, emptyResponse,
+  ExecutionDraft, RecordData,
 } from './data';
 import { Celebration } from './Celebration';
-import { RecordSheet } from './Record';
+import { QuickLog, setsSummary, skipped } from './Record';
 import { CapTag, Icon } from './ui';
 import { ask, tell } from './dialog';
 import { CapSheet } from './Method';
@@ -219,6 +220,13 @@ export function RoutinePlayer({ session, studentId, studentName, onProgress, onD
   toast?: (m: string) => void;
 }) {
   const [recItem, setRecItem] = useState<string | null>(null);
+  // Lo anotado en esta sesión (y las series que salen de lo indicado, para no escribirlas de cero).
+  const [rec, setRec] = useState<RecordData | null>(null);
+  useEffect(() => {
+    let live = true;
+    studentApi.record(session.id).then((r) => { if (live) setRec(r); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [session.id]);
   const viewer = firstName(studentName);
   const routine = session.routine;
   const own = session.completions.find((c) => c.student_id === studentId);
@@ -290,6 +298,19 @@ export function RoutinePlayer({ session, studentId, studentName, onProgress, onD
     });
   };
   const setNote = (id: string, v: string) => { dirty.current = true; setNotes((p) => ({ ...p, [id]: v })); };
+  /** Guarda lo anotado de un ejercicio y lo deja tildado (o sin tildar, si marcó que no lo hizo). */
+  const saveItem = async (draft: ExecutionDraft) => {
+    const r = await studentApi.saveRecord(session.id, { executions: [draft] });
+    setRec((p) => ({ ...(p ?? r), executions: r.executions, response: r.response }));
+    const did = !skipped(draft.sets);
+    if (!completedAt && checks.has(draft.item_id) !== did) {
+      dirty.current = true;
+      setChecks((p) => { const n = new Set(p); if (did) n.add(draft.item_id); else n.delete(draft.item_id); return n; });
+    }
+    setRecItem(null);
+    setPicked(null);
+    toast?.(did ? 'Anotado' : 'Anotado: no lo hiciste');
+  };
 
   const finish = async () => {
     const left = total - done;
@@ -316,22 +337,27 @@ export function RoutinePlayer({ session, studentId, studentName, onProgress, onD
       );
     }
     const on = checks.has(it.id);
-    const open = openId === it.id;
+    const open = openId === it.id || recItem === it.id;
     const note = notes[it.id] ?? '';
+    const mine = rec?.executions.find((e) => e.item_id === it.id);
     return (
       <div className={`rw${on ? ' on' : ''}${open ? ' open' : ''}`} key={it.id}>
         <button className="rw-main" aria-expanded={open} onClick={() => setPicked(open && picked === it.id ? null : it.id)}>
           {it.who && <span className="for">Para vos</span>}
           <b>{it.name}</b>
           {it.dose && <span className="rx">{it.dose}</span>}
+          {mine && <span className={`did${skipped(mine.sets) ? ' no' : ''}`}>{skipped(mine.sets) ? 'No lo hice' : `Hice ${setsSummary(mine.sets)}`}</span>}
         </button>
         <button className="ck" aria-pressed={on} aria-label={on ? `Desmarcar ${it.name}` : `Marcar ${it.name} como hecho`}
           disabled={Boolean(completedAt)} onClick={() => toggle(it.id)}>
           {on && Icon.check}
         </button>
-        {open && (
+        {open && recItem === it.id && (
+          <QuickLog item={it} data={rec} onSave={saveItem} onCancel={() => setRecItem(null)} />
+        )}
+        {open && recItem !== it.id && (
           <div className="rw-x">
-            <button className="chipbtn" aria-label={`Anotar series de ${it.name}`} onClick={() => setRecItem(it.id)}>{Icon.progress} Anotar series</button>
+            <button className="chipbtn main" aria-label={`Anotar lo que hice en ${it.name}`} onClick={() => setRecItem(it.id)}>{Icon.edit} {mine ? 'Cambiar lo anotado' : 'Hice algo distinto'}</button>
             <button className={`chipbtn${note ? ' has' : ''}`} onClick={() => setNoteOpen(noteOpen === it.id ? null : it.id)}>{Icon.note} {note ? 'Editar nota' : 'Dejar una nota'}</button>
             <VideoBtn url={it.video} name={it.name} />
           </div>
@@ -394,7 +420,7 @@ export function RoutinePlayer({ session, studentId, studentName, onProgress, onD
             {busy ? 'Guardando…' : done === total ? <>{Icon.check} Terminar sesión</> : `Terminar sesión · ${done} de ${total}`}
           </button>
           <p>
-            {saveState === 'saving' ? 'Guardando…' : saveState === 'saved' ? 'Guardado' : saveState === 'error' ? 'Sin conexión: se guarda al terminar' : 'Tocá un ejercicio para anotar series o dejar una nota.'}
+            {saveState === 'saving' ? 'Guardando…' : saveState === 'saved' ? 'Guardado' : saveState === 'error' ? 'Sin conexión: se guarda al terminar' : 'Tildá lo que hiciste tal cual. Si cambiaste series, repeticiones o peso, tocá el ejercicio y «Hice algo distinto».'}
           </p>
         </div>
       )}
@@ -410,10 +436,6 @@ export function RoutinePlayer({ session, studentId, studentName, onProgress, onD
             onDone();
           }}
         />
-      )}
-      {recItem && (
-        <RecordSheet session={session} studentId={studentId} studentName={studentName} mode="client" only={recItem}
-          toast={toast ?? (() => undefined)} onClose={() => setRecItem(null)} />
       )}
       {capOpen && <CapSheet id={capOpen} count={capacityMix(routine).find((c) => c.id === capOpen)?.count} onClose={() => setCapOpen(null)} />}
     </>

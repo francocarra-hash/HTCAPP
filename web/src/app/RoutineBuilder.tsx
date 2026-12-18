@@ -5,7 +5,7 @@ import {
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import {
-  BlockKind, CAP_LABEL, ExerciseEntry, firstName, fold, groupLabels, KIND_LABEL, Routine, RoutineBlock, RoutineGroup,
+  BlockKind, CAP_LABEL, ExerciseEntry, firstName, fold, groupLabels, isWarmup, KIND_LABEL, Routine, RoutineBlock, RoutineGroup,
   RoutineItem, uid,
 } from './data';
 import { CapTag, Icon } from './ui';
@@ -265,7 +265,13 @@ export function RoutineBuilder({ value, onChange, library, participants }: {
                         <button type="button" aria-label="Una vuelta más" onClick={() => updBlock(b.id, (x) => ({ ...x, rounds: Math.min(30, (x.rounds ?? 0) + 1) }))}>+</button>
                       </span>
                     )}
+                    {b.kind !== 'notes' && (
+                      <label className="chk-inline bb-warm" title="Los ejercicios de este bloque no suman a la carga">
+                        <input type="checkbox" checked={isWarmup(b)} onChange={() => updBlock(b.id, (x) => ({ ...x, warmup: !isWarmup(x) }))} /> Entrada en calor
+                      </label>
+                    )}
                   </div>
+                  {b.kind !== 'notes' && isWarmup(b) && <p className="hint" style={{ margin: '0 0 6px' }}>Entrada en calor: se muestra en la rutina, pero no suma a la carga.</p>}
                   <div className="bb-body">{blockBody(b)}</div>
                   </>}
                 </>

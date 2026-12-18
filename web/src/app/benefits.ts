@@ -14,6 +14,10 @@ export const BENEFITS: Record<CapacityId, Benefit[]> = {
     { text: 'La fuerza y la masa muscular mejoran con el entrenamiento a cualquier edad, también después de los 60.', ref: 'Fragala et al., 2019 · J Strength Cond Res (NSCA)' },
     { text: 'La OMS recomienda trabajar la fuerza de los grandes grupos musculares 2 o más días por semana.', ref: 'Bull et al., 2020 · Br J Sports Med (guías OMS)' },
   ],
+  potencia: [
+    { text: 'La potencia muscular se pierde antes y más rápido que la fuerza con la edad, y predice mejor la autonomía para las tareas diarias.', ref: 'Reid & Fielding, 2012 · Exerc Sport Sci Rev' },
+    { text: 'Entrenar moviendo la carga rápido mejora la potencia en adultos de todas las edades.', ref: 'Cormie, McGuigan y Newton, 2011 · Sports Med' },
+  ],
   reactividad: [
     { text: 'El entrenamiento pliométrico (saltos) mejora la altura del salto.', ref: 'Markovic, 2007 · Br J Sports Med (metaanálisis)' },
     { text: 'La potencia —poder moverse rápido— es clave para mantener la autonomía al envejecer.', ref: 'Reid & Fielding, 2012 · Exerc Sport Sci Rev' },

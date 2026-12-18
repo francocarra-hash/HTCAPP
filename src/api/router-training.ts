@@ -28,6 +28,9 @@ import {
   dataQuality, Execution, prescribedOf, RecordInput, SessionResponse, Source,
 } from '../training/execution';
 import { buildMonitoring, responseContext, routineDiff } from '../training/monitoring';
+import { classAt, ClassHistory, Classification, MUSCLES, PATTERNS, resolveClass, sameClass, StoredClass } from '../training/classify';
+import { buildLines, buildLoad, LoadInput, loadLines, PERIOD_KINDS, PeriodKind } from '../training/load';
+import { doseText, setsFromPlan, trackingOf } from '../training/derive';
 import { buildReport, cycleOf, CYCLE_DAYS, ReportInput } from '../training/report';
 import { calendarFeed } from './router-calendar';
 import { replaceAutoCopies, syncAutoSessions } from '../training/autosession';
@@ -111,6 +114,17 @@ const ExerciseInput = z.object({
   capacity: z.string().nullable().optional().refine((v) => v == null || isCapacity(v), 'Capacidad inválida'),
   description: z.string().trim().max(1000).nullable().optional(),
   easier_key: z.string().trim().max(200).nullable().optional(),
+  // Carga: patrón principal (uno de la lista o uno propio), lateralidad, músculos y equivalencias.
+  pattern: z.string().trim().min(1).max(60).nullable().optional(),
+  laterality: z.enum(['bilateral', 'unilateral']).nullable().optional(),
+  muscles: z.object({
+    main: z.array(z.string().trim().min(1).max(40)).max(6),
+    secondary: z.array(z.string().trim().min(1).max(40)).max(8).default([]),
+  }).nullable().optional(),
+  contacts_per_rep: z.number().min(0.5).max(20).nullable().optional(),
+  applies: z.boolean().optional(),
+  /** Desde cuándo vale un cambio de clasificación: siempre (corrige lo anterior) o desde hoy. */
+  scope: z.enum(['siempre', 'desde_hoy']).optional(),
 });
 const ProgressInput = z.object({
   checks: z.array(z.string().max(60)).max(400).optional(),
@@ -150,9 +164,21 @@ function handle(fn: (req: Request, res: Response) => Promise<void>) {
 
 async function exerciseInfo(repo: TrainingRepository): Promise<ExerciseInfo> {
   const meta = new Map((await repo.listExerciseMeta()).map((m) => [m.key, m]));
-  return (key, name) => {
+  const hist = new Map<string, ClassHistory[]>();
+  for (const h of await repo.listExerciseHistory()) hist.set(h.key, [...(hist.get(h.key) ?? []), h]);
+  const cache = new Map<string, ReturnType<typeof resolveClass>>();
+  return (key, name, day) => {
     const m = meta.get(key);
-    return { name: m?.name, capacity: m?.capacity ?? suggestCapacity(m?.name ?? name), video: m?.video_url ?? null, easier: m?.easier_key ?? null };
+    const ck = `${key}|${m ? '' : name}`;
+    let cur = cache.get(ck);
+    if (!cur) { cur = resolveClass(m?.name ?? name, m); cache.set(ck, cur); }
+    // La clasificación que regía ese día (un cambio «desde hoy» no toca lo anterior).
+    const c = classAt(cur, hist.get(key), day);
+    return {
+      name: m?.name, capacity: c.capacity, video: m?.video_url ?? null, easier: m?.easier_key ?? null,
+      pattern: c.pattern, laterality: c.laterality, muscles: c.muscles, contacts_per_rep: c.contacts_per_rep, applies: c.applies,
+      muscles_auto: c === cur && cur.auto.muscles,
+    };
   };
 }
 
@@ -281,7 +307,8 @@ async function saveRecord(
   }
   let response: SessionResponse | null = (await repo.listResponses({ sessionId: session.id, studentId: student.id }))[0] ?? null;
   if (body.response) {
-    const r = body.response;
+    // Anular una sesión es una decisión del profe.
+    const r = source === 'client' && body.response.status === 'anulada' ? { ...body.response, status: null } : body.response;
     const prev = response;
     // El alumno no pisa la respuesta que registró el profe.
     const blocked = source === 'client' && prev?.source === 'coach';
@@ -314,6 +341,66 @@ async function monitoringFor(repo: TrainingRepository, student: Student) {
     changes: await repo.listChanges({ studentId: student.id }),
     info: await exerciseInfo(repo),
   });
+}
+
+/** Todo lo que necesita el cálculo de carga de un alumno. */
+async function loadInputFor(repo: TrainingRepository, student: Student): Promise<LoadInput> {
+  const sessions = await sessionViews(repo, await repo.listSessions(student.id), student.id);
+  return {
+    today: localNow().date,
+    studentId: student.id,
+    studentName: student.name,
+    sessions: sessions.map((x) => {
+      const c = x.completions.find((y) => y.student_id === student.id);
+      return { id: x.id, date: x.date, status: x.status, title: x.title, routine: x.routine, checks: c ? c.checks : null, completed_at: c?.completed_at ?? null };
+    }),
+    executions: await repo.listExecutions({ studentId: student.id }),
+    responses: await repo.listResponses({ studentId: student.id }),
+    attendance: (await repo.listAttendance(student.id)).map((a) => ({ day: a.day, mark: a.mark })),
+    info: await exerciseInfo(repo),
+    quality: await repo.listQuality(student.id),
+  };
+}
+
+const periodQuery = (q: Request['query']): { kind: PeriodKind; anchor: string | null } => ({
+  kind: PERIOD_KINDS.includes(q.period as PeriodKind) ? (q.period as PeriodKind) : 'semana',
+  anchor: typeof q.anchor === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(q.anchor) ? q.anchor : null,
+});
+
+/**
+ * Para anotar sin escribir de más: las series que salen de lo indicado en cada
+ * ejercicio (lo mismo que usa la carga como estimación) y lo último que hizo el
+ * alumno en ese ejercicio, con su peso.
+ */
+async function recordContext(repo: TrainingRepository, session: StoredSession, student: Student) {
+  const input = await loadInputFor(repo, student);
+  const { lines } = buildLines(input);
+  const mine = input.sessions.find((x) => x.id === session.id);
+  const plan: Record<string, { tracking: string; sets: ReturnType<typeof setsFromPlan> }> = {};
+  const last: Record<string, { day: string; text: string; load_kg: number | null }> = {};
+  for (const b of mine?.routine.blocks ?? []) {
+    if (b.kind === 'notes') continue;
+    for (const g of b.groups) {
+      for (const it of g.items) {
+        const key = itemKey(it);
+        if (!key) continue;
+        const dose = doseText(it);
+        const sets = setsFromPlan(dose, b.rounds);
+        plan[it.id] = { tracking: trackingOf(input.info(key, it.name, session.date).capacity, dose, sets), sets };
+        const prev = lines.filter((l) => l.exercise_key === key && l.done && l.done.sets > 0 && l.session_id !== session.id && l.day <= session.date).pop();
+        if (prev) {
+          const live = prev.rounds.filter((r) => r.done !== 'no');
+          const loads = live.map((r) => r.load_kg).filter((v): v is number => v != null);
+          const reps = live.map((r) => (r.reps != null ? `${r.reps}` : r.secs != null ? `${r.secs} s` : '—'));
+          last[it.id] = {
+            day: prev.day, load_kg: loads.length ? Math.max(...loads) : null,
+            text: `${new Set(reps).size === 1 ? `${live.length}×${reps[0]}` : reps.join(' · ')}${loads.length ? ` · ${Math.max(...loads)} kg` : ''}`,
+          };
+        }
+      }
+    }
+  }
+  return { plan, last };
 }
 
 // ── informes de 4 semanas ───────────────────────────────────────────────────
@@ -543,10 +630,15 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
       const top = a ? [...a.names.entries()].sort((x, y) => y[1] - x[1])[0]![0] : '';
       const name = m?.name ?? top.charAt(0).toUpperCase() + top.slice(1);
       const auto = suggestCapacity(name);
+      const cls = resolveClass(name, m);
       return {
         key, name,
         capacity: m?.capacity ?? auto,
         capacity_source: m?.capacity ? 'coach' : auto ? 'auto' : null,
+        pattern: cls.pattern, pattern_source: cls.pattern ? (cls.auto.pattern ? 'auto' : 'coach') : null,
+        laterality: cls.laterality, laterality_source: cls.laterality ? (cls.auto.laterality ? 'auto' : 'coach') : null,
+        muscles: cls.muscles, muscles_source: cls.muscles ? (cls.auto.muscles ? 'auto' : 'coach') : null,
+        contacts_per_rep: cls.contacts_per_rep, applies: cls.applies,
         description: m?.description ?? null,
         video_url: m?.video_url ?? null,
         easier_key: m?.easier_key ?? null,
@@ -557,7 +649,17 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
         last_text: a?.last_text || null,
       };
     }).sort((x, y) => y.uses - x.uses || x.name.localeCompare(y.name));
-    res.json({ exercises, capacities: CAPACITIES });
+    // Patrones y músculos: los de la lista y los que el profe haya creado.
+    const used = (pick: (m: StoredClass) => Array<string | null | undefined>, base: ReadonlyArray<{ id: string; label: string }>) => {
+      const ids = new Set(base.map((x) => x.id));
+      const extra = [...new Set(meta.flatMap((m) => pick(m)).filter((x): x is string => Boolean(x) && !ids.has(x!)))].sort((a, b) => a.localeCompare(b));
+      return [...base, ...extra.map((x) => ({ id: x, label: x }))];
+    };
+    res.json({
+      exercises, capacities: CAPACITIES,
+      patterns: used((m) => [m.pattern], PATTERNS),
+      muscles: used((m) => [...(m.muscles?.main ?? []), ...(m.muscles?.secondary ?? [])], MUSCLES),
+    });
   }));
 
   router.post('/exercises', handle(async (req, res) => {
@@ -567,6 +669,8 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
       key, name: input.name, capacity: (input.capacity as CapacityId | null | undefined) ?? null,
       description: input.description ?? null, video_url: input.video_url ?? null, custom: true,
       easier_key: input.easier_key && input.easier_key !== key ? input.easier_key : null,
+      pattern: input.pattern ?? null, laterality: input.laterality ?? null, muscles: input.muscles ?? null,
+      contacts_per_rep: input.contacts_per_rep ?? null, applies: input.applies ?? true,
     });
     res.status(201).json({ exercise: saved });
   }));
@@ -580,7 +684,25 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
       video_url: input.video_url !== undefined ? input.video_url : prev?.video_url ?? null,
       easier_key: input.easier_key !== undefined ? (input.easier_key && input.easier_key !== req.params.key ? input.easier_key : null) : prev?.easier_key ?? null,
       custom: prev?.custom ?? false,
+      pattern: input.pattern !== undefined ? input.pattern : prev?.pattern ?? null,
+      laterality: input.laterality !== undefined ? input.laterality : prev?.laterality ?? null,
+      muscles: input.muscles !== undefined ? input.muscles : prev?.muscles ?? null,
+      contacts_per_rep: input.contacts_per_rep !== undefined ? input.contacts_per_rep : prev?.contacts_per_rep ?? null,
+      applies: input.applies ?? prev?.applies ?? true,
     });
+    // Un cambio de clasificación «desde hoy» deja guardada la anterior para las sesiones ya hechas;
+    // «siempre» corrige también lo anterior.
+    const plain = ({ capacity, pattern, laterality, muscles, contacts_per_rep, applies }: Classification): Classification =>
+      ({ capacity, pattern, laterality, muscles, contacts_per_rep, applies });
+    const before = plain(resolveClass(prev?.name ?? input.name, prev));
+    const after = plain(resolveClass(saved.name, saved));
+    if (!sameClass(before, after)) {
+      const today = localNow().date;
+      if (input.scope === 'desde_hoy') {
+        const mine = (await repo.listExerciseHistory()).filter((h) => h.key === saved.key);
+        if (!mine.some((h) => h.valid_until === today)) await repo.addExerciseHistory({ key: saved.key, valid_until: today, classification: before });
+      } else await repo.clearExerciseHistory(saved.key);
+    }
     res.json({ exercise: saved });
   }));
 
@@ -1088,13 +1210,41 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
     res.json({ monitoring: await monitoringFor(repo, student) });
   }));
 
+  /** Carga: trabajo por capacidad y patrón en un período (semana, 7 días, 28 días, mes o todo). */
+  router.get('/students/:id/load', handle(async (req, res) => {
+    const student = await repo.getStudent(req.params.id!);
+    if (!student) {
+      fail(res, 404, 'NOT_FOUND', 'Alumno inexistente.');
+      return;
+    }
+    const { kind, anchor } = periodQuery(req.query);
+    res.json({ load: buildLoad(await loadInputFor(repo, student), kind, anchor) });
+  }));
+
+  /** Carga: las series detrás de un número (una capacidad, un patrón, un músculo, un ejercicio o una sesión). */
+  router.get('/students/:id/load/lines', handle(async (req, res) => {
+    const student = await repo.getStudent(req.params.id!);
+    if (!student) {
+      fail(res, 404, 'NOT_FOUND', 'Alumno inexistente.');
+      return;
+    }
+    const { kind, anchor } = periodQuery(req.query);
+    const str = (v: unknown): string | undefined => (typeof v === 'string' && v.length <= 200 ? v : undefined);
+    res.json(loadLines(await loadInputFor(repo, student), kind, anchor, {
+      capacity: str(req.query.capacity) || undefined, pattern: str(req.query.pattern), muscle: str(req.query.muscle) || undefined,
+      exercise: str(req.query.exercise) || undefined, session: str(req.query.session) || undefined,
+    }));
+  }));
+
   router.get('/sessions/:id/record/:studentId', handle(async (req, res) => {
     const session = await repo.getSession(req.params.id!);
-    if (!session || !session.participant_ids.includes(req.params.studentId!)) {
+    const student = await repo.getStudent(req.params.studentId!);
+    if (!session || !student || !session.participant_ids.includes(req.params.studentId!)) {
       fail(res, 404, 'NOT_FOUND', 'Sesión inexistente.');
       return;
     }
     res.json({
+      ...(await recordContext(repo, session, student)),
       executions: await repo.listExecutions({ sessionId: session.id, studentId: req.params.studentId! }),
       response: (await repo.listResponses({ sessionId: session.id, studentId: req.params.studentId! }))[0] ?? null,
       changes: (await repo.listChanges({ sessionId: session.id, studentId: req.params.studentId! })).filter((c) => c.entity !== 'session'),
@@ -1267,7 +1417,10 @@ export function createStudentRouter(repo: TrainingRepository): Router {
     const s = await ownSession(req, res);
     if (!s) return;
     const sid = res.locals.studentId as string;
+    const student = await me(res);
+    if (!student) return;
     res.json({
+      ...(await recordContext(repo, s, student)),
       executions: await repo.listExecutions({ sessionId: s.id, studentId: sid }),
       response: (await repo.listResponses({ sessionId: s.id, studentId: sid }))[0] ?? null,
     });

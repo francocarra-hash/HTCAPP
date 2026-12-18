@@ -104,6 +104,8 @@ export function exerciseName(text: string): string {
   // "Push up iso 30s+short elastic rom 8": lo que va pegado tras "+" es un agregado, no otro nombre.
   const glued = t.search(/(?<=\S)\+(?=\s*[A-Za-zÀ-ÿ])/);
   if (glued > 0) t = t.slice(0, glued);
+  // "Bici 15 min Z2": la zona es parte de la dosis, no del nombre.
+  t = t.replace(/\b(?:z|zona)\s?[1-5]\b/gi, ' ');
   return stripSets(
     t.replace(/\d+\s*:\s*\d{2}\s*(?:min|mins|m)?/gi, ' ')
       .replace(new RegExp(`\\d+(?:[.,]\\d+)?\\s*${UNIT_ANY}\\b`, 'gi'), ' '),
