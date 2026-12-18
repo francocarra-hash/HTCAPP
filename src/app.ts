@@ -21,6 +21,9 @@ import { createSocialRouter } from './api/router-social';
 import { createCalendarRouter } from './api/router-calendar';
 import { createCoachWellnessRouter, createStudentWellnessRouter } from './api/router-wellness';
 import { InMemoryWellnessRepository, PgWellnessRepository } from './wellness/repository';
+import { createCoachEvalRouter, createStudentEvalRouter } from './api/router-evals';
+import { InMemoryEvalRepository, PgEvalRepository } from './evals/repository';
+import { CompiledV3 } from './v3/canonical';
 import { registerBackupSection, scheduleBackups } from './training/backup';
 import { InMemoryTrainingRepository, PgTrainingRepository } from './training/repository';
 
@@ -55,8 +58,11 @@ async function main(): Promise<void> {
 
   // ── HTC v3 (OS v3.0 — C-1..C-5 resueltos). Se monta antes que /api para
   // que /api/v3/* no quede capturado por el router v2.
+  // El filtro de salud de Evaluaciones usa el mismo catálogo; si no carga, queda la decisión manual.
+  let healthCatalog: CompiledV3 | null = null;
   try {
     const compiledV3 = loadCompiledV3();
+    healthCatalog = compiledV3;
     for (const w of compiledV3.warnings) console.warn(`[canonical-v3] ${w}`);
     // Misma política que v2: PostgreSQL si hay DATABASE_URL, memoria si no.
     const repoV3 = pool ? new PgV3Repository(pool) : new InMemoryV3Repository();
@@ -80,6 +86,11 @@ async function main(): Promise<void> {
   registerBackupSection('wellness', () => wellnessRepo.dump());
   app.use('/api/training/wellness', createCoachWellnessRouter(trainingRepo, wellnessRepo));
   app.use('/api/me/wellness', createStudentWellnessRouter(trainingRepo, wellnessRepo));
+  // Evaluaciones: igual que Wellness, sus rutas viven debajo de /api/training y /api/me.
+  const evalRepo = pool ? new PgEvalRepository(pool) : new InMemoryEvalRepository();
+  registerBackupSection('evaluaciones', () => evalRepo.dump());
+  app.use('/api/training/evals', createCoachEvalRouter(trainingRepo, evalRepo, healthCatalog));
+  app.use('/api/me/evals', createStudentEvalRouter(trainingRepo, evalRepo));
   app.use('/api/training', createTrainingRouter(trainingRepo));
   app.use('/api/me', createStudentRouter(trainingRepo));
   app.use('/api/social', createSocialRouter(trainingRepo));

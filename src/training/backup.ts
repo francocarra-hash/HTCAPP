@@ -42,6 +42,7 @@ export async function buildBackup(repo: TrainingRepository) {
     app: 'Autonom', format: 1, exported_at: new Date().toISOString(),
     students, sessions: sessions.map((x) => ({ ...x, routine: routineOf(x, byId) })),
     completions, attendance, payments, charges, reports, executions, responses, quality, exercises, changes,
+    exercise_history: await repo.listExerciseHistory(),
     extra: Object.fromEntries(await Promise.all([...sections].map(async ([name, dump]) => [name, await dump()] as const))) as Record<string, unknown>,
   };
 }

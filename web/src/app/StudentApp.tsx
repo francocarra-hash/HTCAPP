@@ -5,6 +5,7 @@ import {
   whenLabel, cap,
 } from './data';
 import { CapSheet, MethodSheet, PrincipleCard, Welcome, welcomeSeen } from './Method';
+import { MyProcess } from './Evals';
 import { ProgressView, WinCard } from './ProgressView';
 import { StudentReports } from './Report';
 import { HistoryList, RoutineBlocks, RoutinePlayer } from './RoutineView';
@@ -129,6 +130,7 @@ function StudentHome({ onLogout }: { onLogout: () => void }) {
                   {tab === 'wellness' && <WellnessTab state={well} onState={setWell} error={wellError} reload={reloadWell} toast={showToast} />}
                   {tab === 'progreso' && (
                     <>
+                      <MyProcess />
                       <StudentReports reports={profile.reports ?? []} onSeen={markSeen} />
                       <ProgressView progress={profile.progress} you quality={profile.quality} />
                     </>

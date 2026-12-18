@@ -3,6 +3,7 @@ import {
   cap, CAP_LABEL, CapacityId, CHANGE_CATEGORIES, coachApi, CompareGroup, firstName, Monitoring, PeriodKind, Profile, QualityEntry, shortDate, TRACKINGS,
   WindowSummary,
 } from './data';
+import { StudentEvals } from './Evals';
 import { LoadPeriodSel, LoadView } from './Load';
 import { ProgressView, StudentProgress } from './ProgressView';
 import { LineChart, Seg, Skeleton } from './ui';
@@ -100,7 +101,12 @@ export function CoachProgress({ profile, quality, onQualityChanged, toast, onOpe
         <LoadView studentId={id} studentName={profile.student.name} sessions={profile.sessions} period={loadPeriod} onPeriod={setLoadPeriod}
           toast={toast} onChanged={onQualityChanged} />
       )}
-      {view === 'evaluaciones' && <AssessmentsView ids={profile.assessment_ids ?? []} onOpen={onOpenAssessment} />}
+      {view === 'evaluaciones' && (
+        <>
+          <StudentEvals studentId={id} toast={toast} />
+          {(profile.assessment_ids ?? []).length > 0 && <AssessmentsView ids={profile.assessment_ids ?? []} onOpen={onOpenAssessment} />}
+        </>
+      )}
       {view === 'revisar' && (!mon ? <Skeleton /> : <ReviewView mon={mon} />)}
     </>
   );
@@ -252,8 +258,8 @@ function AssessmentsView({ ids, onOpen }: { ids: string[]; onOpen: (id: string) 
   }, [ids]);
   return (
     <section className="card">
-      <h2>Evaluaciones Autonom</h2>
-      <p className="hint">Las clasificaciones formales salen sólo de las Evaluaciones Autonom. El progreso de los ejercicios no las cambia: para actualizarlas hace falta una reevaluación.</p>
+      <h2>Evaluaciones del modelo anterior</h2>
+      <p className="hint">Hechas con el sistema OS v3.0. Quedan guardadas para consulta.</p>
       {!list ? <Skeleton /> : list.length ? (
         <div className="rows">
           {[...list].sort((a, b) => b.timestamp.localeCompare(a.timestamp)).map((a) => (
@@ -266,7 +272,7 @@ function AssessmentsView({ ids, onOpen }: { ids: string[]; onOpen: (id: string) 
             </button>
           ))}
         </div>
-      ) : <p className="hint">No tiene evaluaciones vinculadas. Se vinculan desde la pestaña Datos.</p>}
+      ) : null}
     </section>
   );
 }

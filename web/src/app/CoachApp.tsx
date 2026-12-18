@@ -16,6 +16,7 @@ import { Avatar, Community, PeopleProvider, PhotoPicker, usePeople, useUnread } 
 import { ExerciseLibrary, useLibrary } from './ExerciseLibrary';
 import { PlanSession } from './Plan';
 import { CoachProgress } from './Monitoring';
+import { EvalsHome, EvalSummaryCard } from './Evals';
 import { BackupSheet } from './Backup';
 import { RecordSheet } from './Record';
 import { HistoryList, RoutineBlocks } from './RoutineView';
@@ -25,10 +26,10 @@ import { useWellnessPending, WellnessCoach, WellnessCoachCard } from './wellness
 import { forceTheme } from './theme';
 import { ask } from './dialog';
 
-type Tab = 'hoy' | 'alumnos' | 'planificar' | 'finanzas' | 'asistencia' | 'mas' | 'ejercicios' | 'evaluaciones' | 'comunidad' | 'wellness';
+type Tab = 'hoy' | 'alumnos' | 'planificar' | 'finanzas' | 'asistencia' | 'mas' | 'ejercicios' | 'evaluaciones' | 'evaluaciones_v3' | 'comunidad' | 'wellness';
 type BarTab = 'hoy' | 'alumnos' | 'planificar' | 'comunidad' | 'mas';
 /** Pantallas que se abren desde "Más" (no tienen pestaña propia abajo). */
-const IN_MAS: Tab[] = ['ejercicios', 'evaluaciones', 'finanzas', 'asistencia', 'wellness'];
+const IN_MAS: Tab[] = ['ejercicios', 'evaluaciones', 'evaluaciones_v3', 'finanzas', 'asistencia', 'wellness'];
 type DetailTab = 'rutina' | 'progreso' | 'historial' | 'informes' | 'agenda' | 'pagos' | 'datos';
 const DETAIL_ORDER: DetailTab[] = ['rutina', 'progreso', 'historial', 'informes', 'agenda', 'pagos', 'datos'];
 
@@ -55,9 +56,9 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
   const [tab, setTab] = useState<Tab>('hoy');
   const [wellPending, reloadWell] = useWellnessPending();
   const [wellStudent, setWellStudent] = useState<{ key: number; id: string | null }>({ key: 0, id: null });
-  // Las pantallas de evaluación sólo están diseñadas en claro.
+  // Las pantallas del modelo anterior de evaluación sólo están diseñadas en claro.
   useEffect(() => {
-    forceTheme(tab === 'evaluaciones' ? 'light' : null);
+    forceTheme(tab === 'evaluaciones_v3' ? 'light' : null);
     return () => forceTheme(null);
   }, [tab]);
   const [detailTab, setDetailTab] = useState<{ key: number; tab: DetailTab }>({ key: 0, tab: 'rutina' });
@@ -92,6 +93,7 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
   const [writing, setWriting] = useState(false);
   const [backup, setBackup] = useState(false);
   const [evalCtx, setEvalCtx] = useState<EvalCtx | null>(null);
+  const [evalStudent, setEvalStudent] = useState<{ key: number; id: string | null }>({ key: 0, id: null });
   const [legacy, setLegacy] = useState(false);
   const [menu, setMenu] = useState(false);
   const [activity, setActivity] = useState<{ items: ActivityItem[]; unseen: number } | null>(null);
@@ -192,7 +194,7 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
 
   return (
     <>
-      {tab !== 'evaluaciones' ? (
+      {tab !== 'evaluaciones_v3' ? (
         <div className={`bt${writing && tab === 'planificar' ? ' writing' : ''}`}>
           <div className="bt-page">
             <div className={`wrap${tab === 'planificar' ? ' wide' : ''}`}>
@@ -233,8 +235,8 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
                     <button className="menuopt" onClick={() => go('ejercicios')}>
                       <span className="ic">{Icon.book}</span><span><b>Ejercicios</b><small>Biblioteca con la capacidad de cada ejercicio</small></span>
                     </button>
-                    <button className="menuopt" onClick={() => { setEvalCtx(null); setTab('evaluaciones'); }}>
-                      <span className="ic">{Icon.eval}</span><span><b>Evaluaciones</b><small>Autonom OS v3.0: health gates, clasificación y roadmap</small></span>
+                    <button className="menuopt" onClick={() => { setEvalStudent({ key: Date.now(), id: null }); setTab('evaluaciones'); window.scrollTo(0, 0); }}>
+                      <span className="ic">{Icon.eval}</span><span><b>Evaluaciones</b><small>Cada alumno, su evaluación: objetivo, pruebas y decisión</small></span>
                     </button>
                     {authEnabled && (
                       <button className="menuopt" onClick={onLogout}>
@@ -261,15 +263,11 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
                     onChanged={refresh}
                     onPlan={startPlan}
                     onWellness={(sid) => { setWellStudent({ key: Date.now(), id: sid }); setTab('wellness'); window.scrollTo(0, 0); }}
-                    onEvaluate={(s) => {
-                      setEvalCtx({ key: Date.now(), studentId: s.id, prefill: { key: Date.now(), name: s.name, age: s.age, sex: s.sex } });
-                      setLegacy(false);
-                      setTab('evaluaciones');
-                    }}
+                    onEvaluate={(s) => { setEvalStudent({ key: Date.now(), id: s.id }); setTab('evaluaciones'); window.scrollTo(0, 0); }}
                     onOpenAssessment={(sid, aid) => {
                       setEvalCtx({ key: Date.now(), studentId: sid, openId: { key: Date.now(), id: aid } });
                       setLegacy(false);
-                      setTab('evaluaciones');
+                      setTab('evaluaciones_v3');
                     }}
                   />
                 )
@@ -298,6 +296,10 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
                 />
               )}
               {tab === 'ejercicios' && <ExerciseLibrary avatar={right} toast={(m) => { showToast(m); reloadLibrary(); }} />}
+              {tab === 'evaluaciones' && (
+                <EvalsHome key={evalStudent.key} avatar={right} toast={showToast} preselect={evalStudent.id}
+                  onLegacy={() => { setEvalCtx(null); setLegacy(false); setTab('evaluaciones_v3'); window.scrollTo(0, 0); }} />
+              )}
             </div>
           </div>
           <TabBar tabs={tabs} current={barTab(tab)} onChange={go} />
@@ -308,10 +310,11 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
           <div className="bt bt-page" style={{ position: 'sticky', top: 0, zIndex: 6, paddingBottom: 0, background: 'var(--bg)' }}>
             <div className="wrap" style={{ maxWidth: 1152 }}>
               <TopHeader
-                title={legacy ? 'Modelo v2' : 'Evaluaciones'}
+                title={legacy ? 'Modelo v2' : 'Modelo anterior'}
+                onBack={() => { setTab('evaluaciones'); window.scrollTo(0, 0); }}
                 sub={
                   <>
-                    <span>{legacy ? 'Histórico, sólo consulta' : 'Autonom OS v3.0 · Health Gates → Clasificación → Movement → Roadmap'}</span>
+                    <span>{legacy ? 'Histórico, sólo consulta' : 'Autonom OS v3.0 · detalle técnico, ya no es el recorrido principal'}</span>
                     <button className="btn ghost" style={{ minHeight: 24, padding: 0, fontSize: 13 }} onClick={() => setLegacy(!legacy)}>
                       {legacy ? 'Volver a OS v3.0' : 'Ver modelo v2 (histórico)'}
                     </button>
@@ -901,9 +904,12 @@ function DataTab({ profile, toast, onEvaluate, onOpenAssessment, onSaved, onDele
 
       <ProcessEditor student={s} toast={toast} onSaved={onSaved} />
 
+      <EvalSummaryCard studentId={s.id} onOpen={onEvaluate} />
+
+      {mine.length > 0 && (
       <section className="card">
-        <h2>Evaluaciones Autonom</h2>
-        <div className="hint">Evaluaciones del sistema OS v3.0 guardadas en este perfil.</div>
+        <h2>Evaluaciones del modelo anterior</h2>
+        <div className="hint">Hechas con el sistema OS v3.0. Quedan guardadas para consulta.</div>
         {!assessments ? <div className="skel"><i style={{ height: 52 }} /></div> : (
           <>
             {mine.length ? (
@@ -921,10 +927,7 @@ function DataTab({ profile, toast, onEvaluate, onOpenAssessment, onSaved, onDele
                   </div>
                 ))}
               </div>
-            ) : <p className="hint">Todavía no tiene evaluaciones.</p>}
-            <div className="actions">
-              <button className="btn primary" onClick={onEvaluate}>{Icon.eval} Nueva evaluación</button>
-            </div>
+            ) : null}
             {others.length > 0 && (
               <div className="field" style={{ marginTop: 12 }}>
                 <label htmlFor="link-pick">Vincular una evaluación existente</label>
@@ -939,6 +942,7 @@ function DataTab({ profile, toast, onEvaluate, onOpenAssessment, onSaved, onDele
           </>
         )}
       </section>
+      )}
 
       <section className="card">
         <h2>Datos</h2>

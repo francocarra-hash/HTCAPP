@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ApiError } from '../api';
 import {
-  ASPECT_LABEL, CAP_LABEL, coachApi, QUALITY_SCORE, Cycle, firstName, fmtValue, longDate, pctGain, ReportData, shortDate, StoredReport, studentApi, timeAgo,
+  ASPECT_LABEL, CAP_LABEL, coachApi, QUALITY_SCORE, Cycle, evalApi, firstName, fmtValue, longDate, pctGain, ReportData, shortDate, StoredReport, studentApi, timeAgo,
 } from './data';
 import { BrandWord } from './Brand';
 import { CapTag, Icon, Skeleton } from './ui';
@@ -183,6 +183,18 @@ export function ReportsPanel({ studentId, name, phone, toast, onPublished }: {
   const [open, setOpen] = useState<StoredReport | null>(null);
   const [justPublished, setJustPublished] = useState<StoredReport | null>(null);
 
+  // El resumen de la última evaluación confirmada sirve de objetivo del informe.
+  const [evalGoal, setEvalGoal] = useState('');
+  useEffect(() => {
+    evalApi.student(studentId).then((r) => {
+      const l = r.last;
+      if (!l || l.postponed || l.status === 'borrador') return;
+      const what = l.summary.title || l.decision.focus;
+      const how = l.summary.how || l.decision.criterion;
+      setEvalGoal([what, how].map((x) => x.trim()).filter(Boolean).join('. '));
+    }).catch(() => undefined);
+  }, [studentId]);
+
   const load = useCallback(() => {
     coachApi.reports(studentId).then(setInfo).catch((e: Error) => toast(e.message));
   }, [studentId, toast]);
@@ -240,6 +252,9 @@ export function ReportsPanel({ studentId, name, phone, toast, onPublished }: {
           <div className="field">
             <label htmlFor="rp-goal">Objetivo para las próximas 4 semanas</label>
             <textarea id="rp-goal" rows={2} value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="Ej.: llegar a 3 sesiones por semana, pistol completo…" />
+            {evalGoal && evalGoal !== goal.trim() && (
+              <button type="button" className="linkbtn" onClick={() => setGoal(evalGoal)}>Usar el de su evaluación</button>
+            )}
           </div>
           <button className="btn primary wide" disabled={busy || !draft.data} onClick={publish}>
             {busy ? 'Publicando…' : published.has(draft.cycle.start) ? 'Volver a publicar' : `Publicar para ${firstName(name)}`}

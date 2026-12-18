@@ -850,3 +850,99 @@ export function keepIds(prev: Routine, next: Routine): Routine {
   }));
   return { ...next, blocks };
 }
+
+
+// ── evaluaciones: «cada alumno, su evaluación» ──────────────────────────────
+
+export type Pillar = 'fuerza' | 'movilidad' | 'movimiento' | 'acondicionamiento' | 'autogestion';
+export type EvalMethod = 'estandarizada' | 'adaptada' | 'observacion' | 'entrevista';
+export interface EvalExtra { id: string; label: string; unit: string | null }
+export interface EvalTest {
+  id: string; origin: 'estandar' | 'propia'; name: string; pillar: Pillar; protocol: string; conditions: string; unit: string | null;
+  sided: boolean; levels: boolean; extras: EvalExtra[]; reference: { value: number; unit: string } | null; variant_of: string | null; uses?: number;
+}
+export interface EvalTestBody {
+  name: string; pillar: Pillar; protocol: string; conditions: string; unit: string | null; sided: boolean; levels: boolean; extras: EvalExtra[]; confirm_new?: boolean;
+}
+export type TaskStatus = 'pendiente' | 'medida' | 'sin_evaluar' | 'no_aplica';
+export interface EvalTask {
+  id: string; test_id: string | null; name: string; pillar: Pillar; method: EvalMethod; protocol: string; unit: string | null; sided: boolean;
+  levels: boolean; extras: EvalExtra[]; conditions: string; assistance: string; load_kg: number | null; status: TaskStatus; executed_on: string | null;
+  value: number | null; left: number | null; right: number | null; level: number | null; extra_values: Record<string, string>; note: string;
+  video: { both: string | null; left: string | null; right: string | null }; share: boolean;
+  from: { evaluation_id: string; task_id: string; mode: 'repetir' | 'cambiar' } | null;
+}
+export interface EvalGoal { activity: string; difficulty: string; start: string; frequency: string }
+export type HealthDecision = 'continuar' | 'adaptar' | 'postergar';
+export interface EvalHealth {
+  parq_positive: boolean | null; chest_pain: boolean | null; systolic_bp: number | null; diastolic_bp: number | null; pain: number | null;
+  red_flags: string[]; weeks_since: Record<string, number>; follow_up: string; restrictions: string; decision: HealthDecision | null; reason: string;
+}
+export interface EvalDecision { focus: string; reason: string; criterion: string; review_on: string | null; accompany: string; maintain: string }
+export interface EvalSummary { title: string; why: string; practice: string; how: string; review_on: string | null }
+export type EvalStatus = 'borrador' | 'confirmada' | 'publicada';
+export interface Evaluation {
+  id: string; student_id: string; kind: 'evaluacion' | 'puntual'; status: EvalStatus; date: string; cycle: number; based_on: string | null;
+  goal: EvalGoal; health: EvalHealth; health_check: { status: 'PASS' | 'FLAGGED' | 'BLOCKED'; stops: string[]; flags: string[] } | null;
+  question: string; tasks: EvalTask[]; decision: EvalDecision; summary: EvalSummary; version: number;
+  audit: Array<{ at: string; action: string; detail: string | null }>;
+  versions: Array<{ version: number; at: string; reason: string | null }>;
+  confirmed_at: string | null; published_at: string | null; updated_at: string;
+}
+export interface EvalView {
+  evaluation: Evaluation; missing: { confirm: string[]; publish: string[] }; suggested_summary: EvalSummary;
+  previous: Record<string, { date: string; task: EvalTask }>; resumed?: boolean;
+}
+export interface EvalRow {
+  id: string; student_id: string; kind: 'evaluacion' | 'puntual'; status: EvalStatus; date: string; cycle: number; focus: string | null;
+  title: string | null; tasks: number; measured: number; postponed: boolean; review_on: string | null;
+}
+export interface EvalProfileSide {
+  side: 'both' | 'L' | 'R'; latest: { value: number; date: string; evaluation_id: string }; previous: { value: number; date: string } | null;
+  change: number | null; pct: number | null; points: Array<{ value: number; date: string }>;
+}
+export interface EvalProfileItem {
+  key: string; test_id: string | null; name: string; pillar: Pillar; unit: string; conditions: string | null; sides: EvalProfileSide[];
+  last_date: string; note: string | null; reference: { value: number; unit: string } | null; changed: string | null;
+}
+export interface EvalProfile {
+  items: EvalProfileItem[];
+  observations: Array<{ evaluation_id: string; task_id: string; date: string; name: string; pillar: Pillar; level: number | null; level_label: string | null; note: string }>;
+}
+export interface EvalStudent {
+  student: { id: string; name: string; goal: string | null; about: string | null };
+  evaluations: EvalRow[]; draft: string | null; cycle: number; profile: EvalProfile;
+  last: (EvalRow & { decision: EvalDecision; summary: EvalSummary; tasks_list: Array<{ id: string; name: string; pillar: Pillar; status: TaskStatus }> }) | null;
+}
+export interface EvalLibrary {
+  standards: EvalTest[]; mine: EvalTest[];
+  pillars: Array<{ id: Pillar; label: string; hint: string }>; methods: Array<{ id: EvalMethod; label: string; hint: string }>;
+  levels: Array<{ id: number; label: string }>; units: string[]; priorities: Array<{ id: string; label: string; hint: string }>;
+  health: { available: boolean; red_flags: Array<{ id: string; label: string; severity: 'STOP' | 'ALERT'; window_weeks: number | null }> };
+}
+export interface EvalPatch {
+  date?: string; goal?: EvalGoal; health?: EvalHealth; question?: string; tasks?: EvalTask[]; decision?: EvalDecision; summary?: EvalSummary; correction?: string;
+}
+export interface StudentCycle {
+  id: string; cycle: number; date: string; published_at: string | null; title: string; why: string; practice: string; how: string;
+  review_on: string | null; results: Array<{ name: string; date: string; text: string }>;
+}
+
+export const evalApi = {
+  library: () => req<EvalLibrary>('/training/evals/library'),
+  similar: (name: string) => req<{ similar: EvalTest[] }>(`/training/evals/library/similar?name=${encodeURIComponent(name)}`),
+  createTest: (body: EvalTestBody) => req<{ test: EvalTest }>('/training/evals/library', json('POST', body)),
+  saveTest: (id: string, body: EvalTestBody) => req<{ test: EvalTest }>(`/training/evals/library/${id}`, json('PUT', body)),
+  archiveTest: (id: string) => req<{ ok: true }>(`/training/evals/library/${id}`, json('DELETE')),
+  overview: () => req<{ students: Array<{ id: string; name: string; last: EvalRow | null; draft: EvalRow | null }> }>('/training/evals/overview'),
+  student: (id: string) => req<EvalStudent>(`/training/evals/students/${id}`),
+  create: (id: string, body: { mode: 'nueva' | 'reevaluar' | 'puntual'; carry?: Record<string, 'repetir' | 'cambiar' | 'fuera'>; date?: string }) =>
+    req<EvalView>(`/training/evals/students/${id}`, json('POST', body)),
+  get: (id: string) => req<EvalView>(`/training/evals/${id}`),
+  save: (id: string, body: EvalPatch) => req<EvalView>(`/training/evals/${id}`, json('PATCH', body)),
+  confirm: (id: string) => req<EvalView>(`/training/evals/${id}/confirm`, json('POST', {})),
+  publish: (id: string) => req<EvalView>(`/training/evals/${id}/publish`, json('POST', {})),
+  unpublish: (id: string) => req<EvalView>(`/training/evals/${id}/unpublish`, json('POST', {})),
+  remove: (id: string) => req<{ ok: true }>(`/training/evals/${id}`, json('DELETE')),
+  mine: () => req<{ cycles: StudentCycle[] }>('/me/evals'),
+};

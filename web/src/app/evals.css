@@ -1,0 +1,80 @@
+/* Evaluaciones: cada alumno, su evaluación. */
+@layer components {
+  .bt .ev-focus { font-family: var(--f-display); font-stretch: 112%; font-weight: 700; font-size: 20px; line-height: 1.2; margin: 2px 0 0; overflow-wrap: anywhere; }
+  .bt .ev-stu { align-items: center; }
+  .bt .ev-stu .pill, .bt .ev-stu .cap { flex: none; }
+  .bt .ev-head .field input { min-height: 44px; }
+
+  .bt .ev-steps { margin-top: 12px; }
+  .bt .ev-steps button { display: inline-flex; align-items: center; gap: 6px; }
+  .bt .ev-steps .n { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--chip); color: var(--ink-2); font-family: var(--f-data); font-size: 11px; font-weight: 700; }
+  .bt .ev-steps button[aria-selected="true"] .n { background: var(--accent); color: var(--accent-ink); }
+
+  .bt .ev-item { padding: 12px 0; border-top: 1px solid var(--line); display: grid; gap: 4px; }
+  .bt .rows > .ev-item:first-child { border-top: none; padding-top: 4px; }
+  .bt .ev-item-h { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .bt .ev-item-h b { font-size: 16px; font-weight: 650; overflow-wrap: anywhere; min-width: 0; }
+  .bt .ev-item-h .cap { flex: none; margin-top: 2px; }
+  .bt .ev-cond { color: var(--muted); font-size: 12.5px; }
+  .bt .ev-sides { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 4px; }
+  .bt .ev-side { display: grid; gap: 1px; }
+  .bt .ev-side .lab { margin: 0; }
+  .bt .ev-side b { font-family: var(--f-data); font-size: 22px; font-weight: 700; line-height: 1.15; }
+  .bt .ev-side b i { font-style: normal; font-size: 13px; font-weight: 500; color: var(--muted); }
+  .bt .ev-side small { color: var(--muted); font-size: 12.5px; }
+  .bt .ev-side .ev-chg { color: var(--good); font-weight: 600; }
+  .bt .ev-warn { color: var(--ink-2); background: var(--warn-soft); border-radius: 10px; padding: 8px 10px; margin-top: 6px; }
+
+  .bt .ev-obs { padding: 10px 0; border-top: 1px solid var(--line); display: grid; gap: 2px; }
+  .bt .rows > .ev-obs:first-child { border-top: none; }
+  .bt .ev-obs small { color: var(--muted); font-size: 12.5px; }
+  .bt .ev-obs p { margin: 2px 0 0; font-size: 14px; color: var(--ink-2); }
+
+  .bt .ev-redo { display: grid; gap: 6px; padding: 12px 0; border-top: 1px solid var(--line); }
+  .bt .ev-redo:first-of-type { border-top: none; }
+  .bt .ev-redo b { font-size: 15px; }
+
+  .bt .ev-task .seg { width: 100%; }
+  .bt .ev-fs { border: none; padding: 0; margin: 0; min-width: 0; }
+  .bt .ev-fs:disabled { opacity: 0.5; }
+  .bt .ev-num { display: flex; align-items: center; gap: 8px; }
+  .bt .ev-num input { flex: 1; min-width: 0; font-family: var(--f-data); font-size: 18px; }
+  .bt .ev-num span { color: var(--muted); font-size: 13px; min-width: 24px; }
+  .bt details.ev-proto { margin-top: 12px; }
+  .bt details.ev-proto > summary { cursor: pointer; color: var(--ink-2); font-size: 13.5px; font-weight: 600; min-height: 32px; display: flex; align-items: center; gap: 6px; list-style: none; }
+  .bt details.ev-proto > summary::-webkit-details-marker { display: none; }
+  .bt details.ev-proto > summary::before { content: '+'; color: var(--muted); font-size: 16px; width: 12px; }
+  .bt details.ev-proto[open] > summary::before { content: '–'; }
+  .bt details.ev-proto > p { margin: 4px 0 0; font-size: 13.5px; color: var(--ink-2); }
+
+  .bt .ev-yn { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 14.5px; }
+  .bt .ev-yn:first-of-type { border-top: none; }
+  .bt .ev-yn > div { display: flex; gap: 6px; flex: none; }
+  .bt .ev-yn .tog { min-width: 46px; justify-content: center; }
+
+  .bt .ev-recap { margin-top: 10px; border: 1px solid var(--line); border-radius: 12px; padding: 4px 12px; background: var(--raised); }
+  .bt .ev-recap > div { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+  .bt .ev-recap > div:first-child { border-top: none; }
+  .bt .ev-recap b { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+  .bt .ev-recap span { color: var(--ink-2); text-align: right; font-family: var(--f-data); }
+  .bt .ev-missing { margin: 12px 0 0; padding: 10px 12px 10px 28px; background: var(--warn-soft); border-radius: 12px; font-size: 13.5px; color: var(--ink-2); display: grid; gap: 4px; }
+  .bt .ev-sim { background: var(--accent-soft); border-radius: 12px; padding: 10px 12px; display: grid; gap: 8px; justify-items: start; }
+  .bt .ev-sim .lab { margin: 0; }
+
+  /* Lo que ve el alumno */
+  .bt .proc { border-color: var(--accent); background: var(--accent-soft); display: grid; gap: 12px; }
+  .bt .proc.preview { background: var(--surface); border-style: dashed; }
+  .bt details .proc.preview { margin-top: 10px; }
+  .bt .proc-tag { font-family: var(--f-data); font-size: 11.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-2); }
+  .bt .proc h2 { font-family: var(--f-display); font-stretch: 112%; font-weight: 700; font-size: 22px; line-height: 1.15; margin: 0; overflow-wrap: anywhere; }
+  .bt .proc-q { display: grid; gap: 2px; }
+  .bt .proc-q > span, .bt .proc-rev > span { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+  .bt .proc-q p { margin: 0; font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
+  .bt .proc-q small { color: var(--muted); }
+  .bt .proc-rev { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+  .bt .proc-rev > span { white-space: nowrap; }
+  .bt .proc-rev b { font-size: 14.5px; text-align: right; }
+
+  /* Títulos largos del encabezado: en pantallas angostas bajan un punto para entrar enteros. */
+  @media (max-width: 420px) { .bt h1.long { font-size: 21px; } }
+}
