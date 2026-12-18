@@ -107,7 +107,7 @@ export function TopHeader({ title, sub, onBack, right, below, brand, noTheme }: 
       <div className="top-row">
         <div className="top-left">
           {onBack && <button className="back" onClick={onBack} aria-label="Volver">{Icon.back}</button>}
-          {brand ? <h1 className="brand-h" aria-label={title}><BrandWord /></h1> : <h1 className={title.length > 10 ? 'long' : undefined}>{title}</h1>}
+          {brand ? <h1 className="brand-h" aria-label={title}><BrandWord /></h1> : <h1 className={title.length > (onBack ? 7 : 10) ? 'long' : undefined}>{title}</h1>}
         </div>
         <div className="top-right">{!noTheme && <ThemeToggle />}{right}</div>
       </div>
