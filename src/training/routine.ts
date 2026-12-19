@@ -21,12 +21,16 @@ export interface RoutineItem {
   dose: string;
   /** Variante personal para un alumno ("Para vos: 15 inclined"). */
   who?: string;
+  /** «¿Para qué lo hacemos?»: explicación de esta tarea que el profe comparte con el alumno (opcional). */
+  why?: string | null;
 }
 export interface RoutineGroup { id: string; items: RoutineItem[] }
 export interface RoutineBlock {
   id: string; kind: BlockKind; title: string; rounds: number | null; groups: RoutineGroup[];
   /** Entrada en calor: se muestra igual, pero no suma al volumen de la carga. Sin definir, se deduce del título. */
   warmup?: boolean;
+  /** «¿Para qué lo hacemos?» del bloque entero (opcional, lo ve el alumno). */
+  why?: string | null;
 }
 
 /** Un bloque es entrada en calor si el profe lo marcó o, si no dijo nada, si el título lo dice. */
@@ -46,6 +50,7 @@ export const RoutineSchema = z.object({
         title: z.string().trim().max(120, 'El nombre del bloque no puede pasar los 120 caracteres.'),
         rounds: z.number().int().min(1).max(30).nullable(),
         warmup: z.boolean().optional(),
+        why: z.string().trim().max(400, 'La explicación del bloque no puede pasar los 400 caracteres.').nullable().optional(),
         groups: z
           .array(
             z.object({
@@ -57,6 +62,7 @@ export const RoutineSchema = z.object({
                     name: z.string().trim().min(1).max(ITEM_MAX, `Un renglón no puede pasar los ${ITEM_MAX} caracteres. Si es una explicación larga, partila en dos renglones.`),
                     dose: z.string().trim().max(ITEM_MAX, `Un renglón no puede pasar los ${ITEM_MAX} caracteres. Si es una explicación larga, partila en dos renglones.`).default(''),
                     who: z.string().trim().min(1).max(40).optional(),
+                    why: z.string().trim().max(400, 'La explicación no puede pasar los 400 caracteres.').nullable().optional(),
                   }),
                 )
                 .max(30),

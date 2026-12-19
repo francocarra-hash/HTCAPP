@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CAP_LABEL, CapacityId, capacityMix, checkableItems, Completion, firstName, fold, groupLabels, itemText, KIND_LABEL, longDate,
   Routine, RoutineBlock, RoutineItem, routineSummary, Session, shortDate, studentApi, timeAgo, cap, emptyResponse,
@@ -239,6 +239,24 @@ export function RoutinePlayer({ session, studentId, studentName, onProgress, onD
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [capOpen, setCapOpen] = useState<CapacityId | null>(null);
   const [rounds, setRound] = useRounds(session.id);
+  // «¿Para qué lo hacemos?»: cerrada al entrar; abrirla no toca tildes, vueltas ni notas.
+  const [whyOpen, setWhyOpen] = useState<Set<string>>(new Set());
+  const toggleWhy = (id: string) => setWhyOpen((p) => {
+    const n = new Set(p);
+    if (n.has(id)) n.delete(id); else n.add(id);
+    return n;
+  });
+  const why = (id: string, text: string | null | undefined) => {
+    const t = text?.trim();
+    if (!t) return null;
+    const open = whyOpen.has(id);
+    return (
+      <div className={`why${open ? ' open' : ''}`}>
+        <button className="why-b" aria-expanded={open} aria-controls={`why-${id}`} onClick={() => toggleWhy(id)}>¿Para qué lo hacemos? {Icon.chev}</button>
+        {open && <p id={`why-${id}`}>{t}</p>}
+      </div>
+    );
+  };
   const items = useMemo(() => checkableItems(routine, viewer), [routine, viewer]);
   const itemIds = useMemo(() => new Set(items.map((i) => i.id)), [items]);
   const labels = useMemo(() => groupLabels(routine), [routine]);
@@ -352,6 +370,7 @@ export function RoutinePlayer({ session, studentId, studentName, onProgress, onD
           disabled={Boolean(completedAt)} onClick={() => toggle(it.id)}>
           {on && Icon.check}
         </button>
+        {why(it.id, it.why || it.purpose)}
         {open && recItem === it.id && (
           <QuickLog item={it} data={rec} onSave={saveItem} onCancel={() => setRecItem(null)} />
         )}
@@ -396,6 +415,7 @@ export function RoutinePlayer({ session, studentId, studentName, onProgress, onD
             <div className="rb-wrap" {...(isShut ? { inert: '' } : {})}>
               <div className="rb-body">
                 <div className="rb-in">
+                  {!isNotes && why(b.id, b.why)}
                   {nRounds > 1 && <Rounds total={nRounds} done={Math.min(nRounds, rounds[b.id] ?? 0)} disabled={Boolean(completedAt)} onChange={(v) => setRound(b.id, v)} />}
                   {isNotes
                     ? <div className="chips-row">{b.groups.flatMap((g) => g.items).map((it) => <span className="mini" key={it.id}>{itemText(it)}</span>)}</div>
@@ -467,7 +487,9 @@ export function RoutineCompact({ routine, viewer }: { routine: Routine; viewer: 
   );
 }
 
-export function HistoryList({ sessions, viewer, studentId, names, onEdit, onDelete, onRecord }: {
+export function HistoryList({ sessions, viewer, studentId, names, onEdit, onDelete, onRecord, initialOpen }: {
+  /** Sesión que arranca desplegada (cuando se llega desde Hoy o Progreso). */
+  initialOpen?: string | null;
   sessions: Session[];
   viewer: Viewer;
   /** Alumno dueño del perfil (para mostrar si terminó cada sesión). */
@@ -479,7 +501,9 @@ export function HistoryList({ sessions, viewer, studentId, names, onEdit, onDele
   /** Registrar lo realizado (series, esfuerzo, respuesta). */
   onRecord?: (s: Session) => void;
 }) {
-  const [openIds, setOpenIds] = useState<Set<string>>(new Set());
+  const [openIds, setOpenIds] = useState<Set<string>>(() => new Set(initialOpen ? [initialOpen] : []));
+  // Al llegar con una sesión elegida, queda a la vista aunque sea vieja.
+  const toOpen = useCallback((el: HTMLDetailsElement | null) => { el?.scrollIntoView({ block: 'start' }); }, []);
   if (!sessions.length) return <p className="empty">Todavía no hay sesiones.</p>;
   const list = [...sessions].reverse();
   return (
@@ -491,7 +515,7 @@ export function HistoryList({ sessions, viewer, studentId, names, onEdit, onDele
           ? mine?.completed_at ? <span className="pill done">Hecha ✓</span> : <span className="pill accent">Asignada</span>
           : null;
         return (
-          <details className="sess" key={s.id} open={openIds.has(s.id)}
+          <details className="sess" key={s.id} open={openIds.has(s.id)} ref={s.id === initialOpen ? toOpen : undefined}
             onToggle={(e) => {
               const isOpen = (e.currentTarget as HTMLDetailsElement).open;
               setOpenIds((prev) => {

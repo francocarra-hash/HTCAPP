@@ -17,7 +17,7 @@ import { runHealthGates } from '../v3/health-gates';
 import {
   AuditEntry, buildProfile, confirmProblems, CreateInput, emptyDecision, emptyGoal, emptyHealth, emptySummary, EvalPatch, EvalTask, EvalTest,
   Evaluation, Health, HealthCheck, LEVELS, METHODS, normalizeTask, PILLARS, postponed, PRIORITIES, publishProblems, similarTests, STANDARDS,
-  studentCycle, suggestSummary, TaskInput, TestInput, toRow, UNITS,
+  studentAdvances, studentCycle, suggestSummary, TaskInput, TestInput, toRow, UNITS,
 } from '../evals/model';
 import { EvalRepository } from '../evals/repository';
 
@@ -373,7 +373,7 @@ export function createStudentEvalRouter(repo: TrainingRepository, evals: EvalRep
     const student = await repo.getStudent(res.locals.studentId as string);
     if (!student) { fail(res, 401, 'UNAUTHORIZED', 'El alumno ya no existe.'); return; }
     const list = (await evals.listEvaluations(student.id)).filter((e) => e.status === 'publicada' && e.kind === 'evaluacion');
-    res.json({ cycles: list.reverse().map(studentCycle) });
+    res.json({ cycles: [...list].reverse().map(studentCycle), advances: studentAdvances(list) });
   }));
   return router;
 }

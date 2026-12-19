@@ -546,3 +546,35 @@ export function studentCycle(e: Evaluation): StudentCycle {
       .map((t) => ({ name: t.name, date: t.executed_on ?? e.date, text: resultText(t) })),
   };
 }
+
+/**
+ * Mejoras que el alumno puede ver: sólo entre resultados compartidos de
+ * evaluaciones publicadas, con la misma prueba, unidad, lado y condiciones.
+ * Se afirma una mejora únicamente donde «más» es mejor sin discusión: pruebas
+ * de fuerza medidas en repeticiones, segundos o kilos. El resto se muestra
+ * como resultado, sin compararlo.
+ */
+export interface StudentEvalAdvance {
+  name: string; unit: string; side: SideId;
+  from: { value: number; date: string }; to: { value: number; date: string }; delta: number;
+  /** El resultado nuevo es del ciclo publicado más reciente. */
+  current: boolean;
+}
+export function studentAdvances(published: Evaluation[]): StudentEvalAdvance[] {
+  const shared = published.filter((e) => e.status === 'publicada' && e.kind === 'evaluacion')
+    .map((e) => ({ ...e, tasks: e.tasks.filter((t) => t.share) }));
+  const latest = [...shared].sort((a, b) => a.date.localeCompare(b.date) || a.created_at.localeCompare(b.created_at)).pop()?.id ?? null;
+  const out: StudentEvalAdvance[] = [];
+  for (const item of buildProfile(shared).items) {
+    if (item.pillar !== 'fuerza' || !['reps', 's', 'kg'].includes(item.unit)) continue;
+    for (const s of item.sides) {
+      if (!s.previous || s.change == null || s.change <= 0) continue;
+      out.push({
+        name: item.name, unit: item.unit, side: s.side,
+        from: { value: s.previous.value, date: s.previous.date }, to: { value: s.latest.value, date: s.latest.date }, delta: s.change,
+        current: s.latest.evaluation_id === latest,
+      });
+    }
+  }
+  return out.sort((a, b) => Number(b.current) - Number(a.current) || b.to.date.localeCompare(a.to.date));
+}

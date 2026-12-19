@@ -110,6 +110,8 @@ export interface SessionForProgress {
 /** Metadatos de la biblioteca: nombre elegido por el coach y capacidad. */
 export type ExerciseInfo = (key: string, name: string, day?: string) => {
   name?: string; capacity: CapacityId | null; video?: string | null; easier?: string | null;
+  /** «¿Para qué lo hacemos?» de la biblioteca (lo ve el alumno). */
+  purpose?: string | null;
   /** Carga: clasificación que rige en la fecha pedida (o la actual). */
   pattern?: string | null; laterality?: Laterality | null; muscles?: MuscleSet | null;
   contacts_per_rep?: number | null; applies?: boolean; muscles_auto?: boolean;

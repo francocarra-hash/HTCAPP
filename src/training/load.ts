@@ -408,7 +408,7 @@ const METRICS: Record<LoadClass, MetricDef[]> = {
 
 /** 30 s, 90 s, 2 min, 20 min: los tiempos largos se leen en minutos. */
 const duration = (s: number): string => (s >= 120 && s % 30 === 0 ? `${String(s / 60).replace('.', ',')} min` : `${s} s`);
-const lineSummary = (l: LoadLine): string => {
+export const lineSummary = (l: LoadLine): string => {
   const live = l.rounds.filter((r) => r.done !== 'no');
   if (!live.length) return l.done ? 'No lo hizo' : l.dose || '—';
   const same = <T>(f: (r: Round) => T): T | undefined => (live.every((r) => f(r) === f(live[0]!)) ? f(live[0]!) : undefined);

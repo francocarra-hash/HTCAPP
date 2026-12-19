@@ -60,6 +60,13 @@ export function RoutineBuilder({ value, onChange, library, participants }: {
   // Bloques contraídos: con todos cerrados se reordenan cómodos en el celular.
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const allCollapsed = value.blocks.length > 0 && value.blocks.every((b) => collapsed.has(b.id));
+  // «¿Para qué lo hacemos?»: campo opcional que se abre sólo si el profe lo pide (o si ya tiene texto).
+  const [whyOpen, setWhyOpen] = useState<Set<string>>(new Set());
+  const toggleWhy = (id: string) => setWhyOpen((p) => {
+    const n = new Set(p);
+    if (n.has(id)) n.delete(id); else n.add(id);
+    return n;
+  });
   const toggleCollapse = (id: string) => setCollapsed((p) => {
     const n = new Set(p);
     if (n.has(id)) n.delete(id); else n.add(id);
@@ -116,9 +123,13 @@ export function RoutineBuilder({ value, onChange, library, participants }: {
         <input className="dose" value={it.dose} placeholder={b.kind === 'notes' ? '' : 'Dosis: 3x10'} aria-label="Dosis"
           onChange={(e) => setItem(b.id, g.id, it.id, { dose: e.target.value })} />
         <button type="button" className="xbtn" aria-label="Quitar ejercicio" disabled={!canDelete} onClick={onDelete}>{Icon.x}</button>
-        {(entry?.capacity || shared || it.who) && b.kind !== 'notes' && (
+        {(entry?.capacity || shared || it.who || it.name.trim()) && b.kind !== 'notes' && (
           <div className="wrow">
             {entry?.capacity && <CapTag id={entry.capacity} label={CAP_LABEL[entry.capacity]} muted />}
+            {it.name.trim() && !it.who && (
+              <button type="button" className={`whybtn${it.why || entry?.purpose ? ' has' : ''}`} aria-expanded={whyOpen.has(it.id) || Boolean(it.why)}
+                onClick={() => toggleWhy(it.id)}>Para qué{it.why ? ' ✓' : entry?.purpose ? ' · biblioteca' : ''}</button>
+            )}
             {(shared || it.who) && (
               <label style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
                 Para
@@ -130,6 +141,11 @@ export function RoutineBuilder({ value, onChange, library, participants }: {
               </label>
             )}
           </div>
+        )}
+        {b.kind !== 'notes' && !it.who && (whyOpen.has(it.id) || Boolean(it.why)) && (
+          <textarea className="whyin" rows={2} maxLength={400} value={it.why ?? ''} aria-label={`Para qué lo hacemos: ${it.name}`}
+            placeholder={entry?.purpose ? `De la biblioteca: ${entry.purpose}` : 'Para qué lo hacemos. Opcional: lo ve el alumno en su rutina.'}
+            onChange={(e) => setItem(b.id, g.id, it.id, { why: e.target.value })} />
         )}
       </>
     );
@@ -270,7 +286,16 @@ export function RoutineBuilder({ value, onChange, library, participants }: {
                         <input type="checkbox" checked={isWarmup(b)} onChange={() => updBlock(b.id, (x) => ({ ...x, warmup: !isWarmup(x) }))} /> Entrada en calor
                       </label>
                     )}
+                    {b.kind !== 'notes' && (
+                      <button type="button" className={`whybtn${b.why ? ' has' : ''}`} aria-expanded={whyOpen.has(b.id) || Boolean(b.why)}
+                        onClick={() => toggleWhy(b.id)}>Para qué{b.why ? ' ✓' : ''}</button>
+                    )}
                   </div>
+                  {b.kind !== 'notes' && (whyOpen.has(b.id) || Boolean(b.why)) && (
+                    <textarea className="whyin blk" rows={2} maxLength={400} value={b.why ?? ''} aria-label={`Para qué hacemos el bloque ${b.title}`}
+                      placeholder="Para qué hacemos este bloque. Opcional: lo ve el alumno en su rutina."
+                      onChange={(e) => updBlock(b.id, (x) => ({ ...x, why: e.target.value }))} />
+                  )}
                   {b.kind !== 'notes' && isWarmup(b) && <p className="hint" style={{ margin: '0 0 6px' }}>Entrada en calor: se muestra en la rutina, pero no suma a la carga.</p>}
                   <div className="bb-body">{blockBody(b)}</div>
                   </>}
@@ -302,8 +327,9 @@ export function cleanRoutine(r: Routine): Routine {
       .map((b) => ({
         ...b,
         title: b.title.trim() || KIND_LABEL[b.kind],
+        why: b.why?.trim() || null,
         groups: b.groups
-          .map((g) => ({ ...g, items: g.items.filter((i) => i.name.trim()).map((i) => ({ ...i, name: i.name.trim(), dose: i.dose.trim() })) }))
+          .map((g) => ({ ...g, items: g.items.filter((i) => i.name.trim()).map((i) => ({ ...i, name: i.name.trim(), dose: i.dose.trim(), why: i.why?.trim() || null })) }))
           .filter((g) => g.items.length),
       }))
       .filter((b) => b.groups.length),

@@ -132,6 +132,7 @@ function ExerciseSheet({ entry, all, patterns, muscles, onClose, onSaved }: {
   const [name, setName] = useState(entry?.name ?? '');
   const [capacity, setCapacity] = useState<CapacityId | null>(entry?.capacity ?? null);
   const [description, setDescription] = useState(entry?.description ?? '');
+  const [purpose, setPurpose] = useState(entry?.purpose ?? '');
   const [video, setVideo] = useState(entry?.video_url ?? '');
   const videoOk = !video.trim() || /^https?:\/\/\S+$/.test(video.trim());
   const [busy, setBusy] = useState(false);
@@ -150,7 +151,7 @@ function ExerciseSheet({ entry, all, patterns, muscles, onClose, onSaved }: {
     setBusy(true); setErr('');
     try {
       const body: ExerciseBody = {
-        name: name.trim(), capacity, description: description.trim() || null, video_url: video.trim() || null, easier_key: easierEntry?.key ?? null,
+        name: name.trim(), capacity, description: description.trim() || null, purpose: purpose.trim(), video_url: video.trim() || null, easier_key: easierEntry?.key ?? null,
         pattern: pattern.trim() || null, laterality, muscles: main.length || secondary.length ? { main, secondary } : null,
         contacts_per_rep: capacity === 'reactividad' ? contactsNum : null, applies,
         ...(classChanged && used ? { scope: scopeNow } : {}),
@@ -248,6 +249,13 @@ function ExerciseSheet({ entry, all, patterns, muscles, onClose, onSaved }: {
         <div className="field full">
           <label htmlFor="ex-desc">Descripción / cues (opcional)</label>
           <textarea id="ex-desc" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Cómo se hace, en qué fijarse…" />
+          <small>Sólo la ves vos.</small>
+        </div>
+        <div className="field full">
+          <label htmlFor="ex-purpose">¿Para qué lo hacemos? (opcional)</label>
+          <textarea id="ex-purpose" maxLength={400} value={purpose} onChange={(e) => setPurpose(e.target.value)}
+            placeholder="Ej.: Practicás cómo sostener tu peso sobre una pierna y controlar la bajada, como cuando bajás un escalón." />
+          <small>Lo ve el alumno dentro de su rutina, debajo del ejercicio, sólo si lo toca. Si lo dejás vacío, no aparece nada.</small>
         </div>
       </div>
       {entry && entry.uses > 0 && (

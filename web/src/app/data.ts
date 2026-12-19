@@ -68,9 +68,15 @@ export interface QualityEntry {
 // ── rutina en bloques (espejo de src/training/routine.ts) ───────────────────
 
 export type BlockKind = 'list' | 'circuit' | 'superset' | 'notes';
-export interface RoutineItem { id: string; name: string; dose: string; who?: string; capacity?: CapacityId | null; video?: string | null }
+export interface RoutineItem {
+  id: string; name: string; dose: string; who?: string; capacity?: CapacityId | null; video?: string | null;
+  /** «¿Para qué lo hacemos?»: lo que el profe escribió para esta tarea (se guarda con la rutina). */
+  why?: string | null;
+  /** «¿Para qué lo hacemos?» de la biblioteca (sólo lectura: llega con la rutina). */
+  purpose?: string | null;
+}
 export interface RoutineGroup { id: string; items: RoutineItem[] }
-export interface RoutineBlock { id: string; kind: BlockKind; title: string; rounds: number | null; groups: RoutineGroup[]; /** Entrada en calor: no suma a la carga. */ warmup?: boolean }
+export interface RoutineBlock { id: string; kind: BlockKind; title: string; rounds: number | null; groups: RoutineGroup[]; /** Entrada en calor: no suma a la carga. */ warmup?: boolean; /** «¿Para qué lo hacemos?» del bloque. */ why?: string | null }
 /** Igual que en el servidor: lo marcado gana; si no, se deduce del título del bloque. */
 export const isWarmup = (b: Pick<RoutineBlock, 'title' | 'warmup'>): boolean =>
   b.warmup ?? /(entrada en calor|calentamiento|warm ?-?up)/.test(fold(b.title));
@@ -208,6 +214,12 @@ export interface Profile {
   quality?: QualityEntry[];
   /** Sólo en la vista del alumno: su WhatsApp (lo puede editar). */
   phone?: string | null;
+  /** Sólo en la vista del alumno: cómo son sus clases. */
+  modality?: Modalidad | null;
+  /** Sólo en la vista del alumno: sesiones donde ya quedó algo anotado (series o cómo le fue). */
+  recorded_ids?: string[];
+  /** Sólo en la vista del alumno: sesiones que no cuentan como hechas (anuladas o con ausencia). */
+  void_ids?: string[];
 }
 
 // ── finanzas ────────────────────────────────────────────────────────────────
@@ -302,7 +314,7 @@ export interface Cycle { n: number; start: string; end: string }
 
 export interface ExerciseEntry {
   key: string; name: string; capacity: CapacityId | null; capacity_source: 'coach' | 'auto' | null;
-  description: string | null; video_url: string | null; easier_key?: string | null; custom: boolean; uses: number; students: string[];
+  description: string | null; /** «¿Para qué lo hacemos?»: lo ve el alumno en su rutina. */ purpose?: string | null; video_url: string | null; easier_key?: string | null; custom: boolean; uses: number; students: string[];
   last_date: string | null; last_text: string | null;
   /** Carga: patrón principal, lateralidad, músculos, contactos por repetición y si el renglón cuenta. */
   pattern: string | null; pattern_source: 'coach' | 'auto' | null;
@@ -312,7 +324,7 @@ export interface ExerciseEntry {
 }
 export interface Option { id: string; label: string }
 export interface ExerciseBody {
-  name: string; capacity: CapacityId | null; description?: string | null; video_url?: string | null; easier_key?: string | null;
+  name: string; capacity: CapacityId | null; description?: string | null; purpose?: string | null; video_url?: string | null; easier_key?: string | null;
   pattern?: string | null; laterality?: 'bilateral' | 'unilateral' | null; muscles?: { main: string[]; secondary: string[] } | null;
   contacts_per_rep?: number | null; applies?: boolean; scope?: 'siempre' | 'desde_hoy';
 }
@@ -377,6 +389,37 @@ export interface RecordData {
   /** Lo último que hizo en ese ejercicio. */
   last?: Record<string, { day: string; text: string; load_kg: number | null }>;
 }
+// ── progreso del alumno: avances y entrenamiento ────────────────────────────
+
+export type MarkSide = 'both' | 'L' | 'R';
+export interface MarkRecord { date: string; session_id: string; value: number | null; text: string; origin: 'confirmado' | 'plan' }
+export interface MarkSeries {
+  id: string; key: string; name: string; capacity: CapacityId | null; unit: Unit; side: MarkSide; conditions: string | null;
+  /** 'mas': un valor más alto es una mejora. null: sólo registros, sin afirmar progreso. */
+  sense: 'mas' | null; caveat: string | null;
+  records: MarkRecord[]; best: MarkRecord | null; last: MarkRecord;
+  improvement: { from: MarkRecord; to: MarkRecord; delta: number } | null;
+  timed: { have: number; of: number } | null;
+}
+export interface FeaturedAdvance {
+  kind: 'mejora' | 'referencia' | 'partida'; series_id: string; name: string; capacity: CapacityId | null; unit: Unit; side: MarkSide;
+  conditions: string | null; from: { date: string; value: number } | null; to: { date: string; value: number | null; text: string };
+  delta: number | null; recent: boolean; estimated: boolean;
+}
+export interface Advances { today: string; featured: FeaturedAdvance | null; series: MarkSeries[] }
+export interface StudentLoadMetric { id: string; label: string; unit: string; done: number; from_plan: number; coverage: { have: number; of: number; what: string } | null }
+export interface StudentCapacityLoad {
+  id: CapacityId; label: string; lines: { done: number; from_plan: number }; metrics: StudentLoadMetric[];
+  patterns: Array<{ id: string; label: string; done: number; from_plan: number }> | null;
+  muscles: Array<{ id: string; label: string; direct: number; estimated: number }> | null; muscles_suggested: number;
+  exercises: Array<{ key: string; name: string; done: number; sessions: number; last_day: string; last: string; from_plan: number }>;
+}
+export interface StudentLoad {
+  today: string; period: { kind: 'semana' | '28d'; from: string; to: string; cut: string };
+  sessions: Array<{ id: string; date: string; title: string | null }>; capacities: StudentCapacityLoad[];
+}
+export interface StudentLoadLine { session_id: string; day: string; exercise_key: string; name: string; text: string; sets: number; estimated: boolean }
+
 // ── carga v2: trabajo por capacidad y patrón ────────────────────────────────
 
 export type LoadClass = CapacityId | 'sin_clasificar';
@@ -599,6 +642,14 @@ export const studentApi = {
   record: (sessionId: string) => req<RecordData>(`/me/sessions/${sessionId}/record`),
   saveRecord: (sessionId: string, body: { executions: ExecutionDraft[]; response?: ResponseDraft | null; reason?: string | null }) =>
     req<RecordData>(`/me/sessions/${sessionId}/record`, json('PUT', body)),
+  advances: () => req<Advances>('/me/advances'),
+  load: (period: 'semana' | '28d') => req<StudentLoad>(`/me/load?period=${period}`),
+  loadLines: (period: 'semana' | '28d', f: { capacity: string; pattern?: string; muscle?: string }) => {
+    const q = new URLSearchParams({ period, capacity: f.capacity });
+    if (f.pattern !== undefined) q.set('pattern', f.pattern);
+    if (f.muscle) q.set('muscle', f.muscle);
+    return req<{ lines: StudentLoadLine[] }>(`/me/load/lines?${q.toString()}`);
+  },
   plan: () => req<FinanceData>('/me/plan'),
   payNotice: () => req<{ ok: true; pago_avisado: string }>('/me/plan/aviso', json('POST', {})),
 };
@@ -831,19 +882,27 @@ export function routineToText(r: Routine): string {
 /** Después de leer el texto: los ejercicios que ya estaban conservan su id (notas y checks del alumno). */
 export function keepIds(prev: Routine, next: Routine): Routine {
   const pool = new Map<string, string[]>();
-  for (const b of prev.blocks) for (const g of b.groups) for (const x of g.items) {
-    const k = `${(x.who ?? '').toLowerCase()}|${x.name.trim().toLowerCase()}`;
-    pool.set(k, [...(pool.get(k) ?? []), x.id]);
+  // La explicación «¿Para qué lo hacemos?» no se escribe en el texto: sigue al ejercicio y al bloque.
+  const whyOf = new Map<string, string>();
+  const blockWhy = new Map<string, string>();
+  for (const b of prev.blocks) {
+    if (b.why) blockWhy.set(b.title.trim().toLowerCase(), b.why);
+    for (const g of b.groups) for (const x of g.items) {
+      const k = `${(x.who ?? '').toLowerCase()}|${x.name.trim().toLowerCase()}`;
+      pool.set(k, [...(pool.get(k) ?? []), x.id]);
+      if (x.why) whyOf.set(x.id, x.why);
+    }
   }
   const used = new Set<string>();
   const blocks = next.blocks.map((b) => ({
     ...b,
+    ...(b.why == null && blockWhy.has(b.title.trim().toLowerCase()) ? { why: blockWhy.get(b.title.trim().toLowerCase())! } : {}),
     groups: b.groups.map((g) => ({
       ...g,
       items: g.items.map((x) => {
         const k = `${(x.who ?? '').toLowerCase()}|${x.name.trim().toLowerCase()}`;
         const id = (pool.get(k) ?? []).find((i) => !used.has(i));
-        if (id) { used.add(id); return { ...x, id }; }
+        if (id) { used.add(id); return { ...x, id, ...(x.why == null && whyOf.has(id) ? { why: whyOf.get(id)! } : {}) }; }
         return x;
       }),
     })),
@@ -923,6 +982,11 @@ export interface EvalLibrary {
 export interface EvalPatch {
   date?: string; goal?: EvalGoal; health?: EvalHealth; question?: string; tasks?: EvalTask[]; decision?: EvalDecision; summary?: EvalSummary; correction?: string;
 }
+/** Mejora entre dos resultados compartidos de evaluaciones publicadas. */
+export interface EvalAdvance {
+  name: string; unit: string; side: 'both' | 'L' | 'R';
+  from: { value: number; date: string }; to: { value: number; date: string }; delta: number; current: boolean;
+}
 export interface StudentCycle {
   id: string; cycle: number; date: string; published_at: string | null; title: string; why: string; practice: string; how: string;
   review_on: string | null; results: Array<{ name: string; date: string; text: string }>;
@@ -944,5 +1008,5 @@ export const evalApi = {
   publish: (id: string) => req<EvalView>(`/training/evals/${id}/publish`, json('POST', {})),
   unpublish: (id: string) => req<EvalView>(`/training/evals/${id}/unpublish`, json('POST', {})),
   remove: (id: string) => req<{ ok: true }>(`/training/evals/${id}`, json('DELETE')),
-  mine: () => req<{ cycles: StudentCycle[] }>('/me/evals'),
+  mine: () => req<{ cycles: StudentCycle[]; advances?: EvalAdvance[] }>('/me/evals'),
 };

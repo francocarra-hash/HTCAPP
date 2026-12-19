@@ -29,7 +29,8 @@ import {
 } from '../training/execution';
 import { buildMonitoring, responseContext, routineDiff } from '../training/monitoring';
 import { classAt, ClassHistory, Classification, MUSCLES, PATTERNS, resolveClass, sameClass, StoredClass } from '../training/classify';
-import { buildLines, buildLoad, LoadInput, loadLines, PERIOD_KINDS, PeriodKind } from '../training/load';
+import { buildAdvances } from '../training/advances';
+import { buildLines, buildLoad, lineSummary, Load, LoadInput, loadLines, PERIOD_KINDS, PeriodKind } from '../training/load';
 import { doseText, setsFromPlan, trackingOf } from '../training/derive';
 import { buildReport, cycleOf, CYCLE_DAYS, ReportInput } from '../training/report';
 import { calendarFeed } from './router-calendar';
@@ -37,7 +38,7 @@ import { replaceAutoCopies, syncAutoSessions } from '../training/autosession';
 import { autoStatus, buildBackup, mailConfig, sendBackup } from '../training/backup';
 import { classMinutes } from '../training/calendar';
 
-export interface RoutineItemView extends RoutineItem { capacity: CapacityId | null; video: string | null }
+export interface RoutineItemView extends RoutineItem { capacity: CapacityId | null; video: string | null; /** Explicación de la biblioteca para el alumno. */ purpose: string | null }
 export interface SessionView extends Omit<StoredSession, 'routine'> {
   routine: Routine;
   /** Lo que hicieron los alumnos con la sesión (el alumno sólo ve lo suyo). */
@@ -113,6 +114,7 @@ const ExerciseInput = z.object({
   video_url: VideoUrl.nullable().optional().or(z.literal('').transform(() => null)),
   capacity: z.string().nullable().optional().refine((v) => v == null || isCapacity(v), 'Capacidad inválida'),
   description: z.string().trim().max(1000).nullable().optional(),
+  purpose: z.string().trim().max(400, 'La explicación para el alumno no puede pasar los 400 caracteres.').nullable().optional(),
   easier_key: z.string().trim().max(200).nullable().optional(),
   // Carga: patrón principal (uno de la lista o uno propio), lateralidad, músculos y equivalencias.
   pattern: z.string().trim().min(1).max(60).nullable().optional(),
@@ -175,7 +177,7 @@ async function exerciseInfo(repo: TrainingRepository): Promise<ExerciseInfo> {
     // La clasificación que regía ese día (un cambio «desde hoy» no toca lo anterior).
     const c = classAt(cur, hist.get(key), day);
     return {
-      name: m?.name, capacity: c.capacity, video: m?.video_url ?? null, easier: m?.easier_key ?? null,
+      name: m?.name, capacity: c.capacity, video: m?.video_url ?? null, easier: m?.easier_key ?? null, purpose: m?.purpose ?? null,
       pattern: c.pattern, laterality: c.laterality, muscles: c.muscles, contacts_per_rep: c.contacts_per_rep, applies: c.applies,
       muscles_auto: c === cur && cur.auto.muscles,
     };
@@ -202,7 +204,7 @@ function withCapacities(r: Routine, info: ExerciseInfo): Routine {
         ...g,
         items: g.items.map((it): RoutineItemView => {
           const meta = b.kind === 'notes' ? null : info(itemKey(it), it.name);
-          return { ...it, capacity: it.who ? null : meta?.capacity ?? null, video: meta?.video ?? null };
+          return { ...it, capacity: it.who ? null : meta?.capacity ?? null, video: meta?.video ?? null, purpose: meta?.purpose ?? null };
         }),
       })),
     })),
@@ -220,10 +222,10 @@ async function sessionViews(repo: TrainingRepository, list: StoredSession[], onl
   }));
 }
 
-async function studentProfile(repo: TrainingRepository, student: Student, onlyOwnCompletions: boolean) {
+async function studentProfile(repo: TrainingRepository, student: Student, onlyOwnCompletions: boolean, skip?: Set<string>) {
   const sessions = await sessionViews(repo, await repo.listSessions(student.id), onlyOwnCompletions ? student.id : undefined);
   // El progreso cuenta lo realizado: sesiones hechas o asignadas que el alumno terminó.
-  const done = sessions.filter((s) => s.status === 'done' || s.completions.some((c) => c.student_id === student.id && c.completed_at));
+  const done = sessions.filter((s) => !skip?.has(s.id) && (s.status === 'done' || s.completions.some((c) => c.student_id === student.id && c.completed_at)));
   const progress = buildProgress(student.name, done, await exerciseInfo(repo));
   const all = new Map((await repo.listStudents()).map((s) => [s.id, s]));
   const partnerCount = new Map<string, number>();
@@ -640,6 +642,7 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
         muscles: cls.muscles, muscles_source: cls.muscles ? (cls.auto.muscles ? 'auto' : 'coach') : null,
         contacts_per_rep: cls.contacts_per_rep, applies: cls.applies,
         description: m?.description ?? null,
+        purpose: m?.purpose ?? null,
         video_url: m?.video_url ?? null,
         easier_key: m?.easier_key ?? null,
         custom: m?.custom ?? false,
@@ -667,7 +670,7 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
     const key = exerciseKey(exerciseName(input.name) || input.name);
     const saved = await repo.upsertExerciseMeta({
       key, name: input.name, capacity: (input.capacity as CapacityId | null | undefined) ?? null,
-      description: input.description ?? null, video_url: input.video_url ?? null, custom: true,
+      description: input.description ?? null, purpose: input.purpose || null, video_url: input.video_url ?? null, custom: true,
       easier_key: input.easier_key && input.easier_key !== key ? input.easier_key : null,
       pattern: input.pattern ?? null, laterality: input.laterality ?? null, muscles: input.muscles ?? null,
       contacts_per_rep: input.contacts_per_rep ?? null, applies: input.applies ?? true,
@@ -681,6 +684,7 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
     const saved = await repo.upsertExerciseMeta({
       key: req.params.key!, name: input.name, capacity: (input.capacity as CapacityId | null | undefined) ?? null,
       description: input.description ?? prev?.description ?? null,
+      purpose: input.purpose !== undefined ? input.purpose || null : prev?.purpose ?? null,
       video_url: input.video_url !== undefined ? input.video_url : prev?.video_url ?? null,
       easier_key: input.easier_key !== undefined ? (input.easier_key && input.easier_key !== req.params.key ? input.easier_key : null) : prev?.easier_key ?? null,
       custom: prev?.custom ?? false,
@@ -1341,6 +1345,27 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
 
 // ── vista del alumno ────────────────────────────────────────────────────────
 
+/** Carga, como la puede ver el alumno: capacidades con algo realizado y de dónde sale cada número. */
+function studentLoad(load: Load) {
+  return {
+    today: load.today,
+    period: { kind: load.period.kind, from: load.period.from, to: load.period.to, cut: load.period.cut },
+    sessions: load.sessions.list.filter((x) => x.state === 'hecha').map((x) => ({ id: x.id, date: x.date, title: x.title })),
+    capacities: load.capacities.filter((c) => c.id !== 'sin_clasificar' && c.lines.done > 0).map((c) => ({
+      id: c.id, label: c.label,
+      /** Renglones que salen de lo indicado (la sesión se hizo, pero nadie anotó ese ejercicio). */
+      lines: { done: c.lines.done, from_plan: c.lines.from_plan },
+      metrics: c.metrics.filter((m) => m.done != null && m.done > 0)
+        .map((m) => ({ id: m.id, label: m.label, unit: m.unit, done: m.done as number, from_plan: m.from_plan, coverage: m.coverage && m.coverage.have < m.coverage.of ? m.coverage : null })),
+      patterns: c.patterns?.filter((p) => p.done > 0).map((p) => ({ id: p.id, label: p.label, done: p.done, from_plan: p.from_plan })) ?? null,
+      // Aporte por músculo: directo y estimado van aparte; no se suman como series totales.
+      muscles: c.muscles?.filter((m) => m.direct > 0 || m.estimated > 0).map((m) => ({ id: m.id, label: m.label, direct: m.direct, estimated: m.estimated })) ?? null,
+      muscles_suggested: c.muscles_suggested,
+      exercises: c.exercises.filter((e) => e.sessions > 0).map((e) => ({ key: e.key, name: e.name, done: e.done, sessions: e.sessions, last_day: e.last_day, last: e.last, from_plan: e.from_plan })),
+    })),
+  };
+}
+
 export function createStudentRouter(repo: TrainingRepository): Router {
   const router = Router();
   router.use(studentMiddleware);
@@ -1354,10 +1379,63 @@ export function createStudentRouter(repo: TrainingRepository): Router {
   router.get('/', handle(async (_req, res) => {
     const student = await me(res);
     if (!student) return;
+    const [executions, responses, attendance, sessions] = await Promise.all([
+      repo.listExecutions({ studentId: student.id }), repo.listResponses({ studentId: student.id }), repo.listAttendance(student.id),
+      repo.listSessions(student.id),
+    ]);
+    // Constancia: una sesión anulada o con ausencia marcada no es una sesión hecha (igual que en Carga).
+    const annulled = new Set(responses.filter((r) => r.status === 'anulada').map((r) => r.session_id));
+    const away = new Set(attendance.filter((a) => a.mark === 'a' || a.mark === 'e').map((a) => a.day));
+    const completions = await repo.listCompletions({ studentId: student.id });
+    const finished = new Set(completions.filter((c) => c.completed_at).map((c) => c.session_id));
+    const voided = new Set(sessions.filter((x) => annulled.has(x.id) || (x.status === 'done' && away.has(x.date) && !finished.has(x.id))).map((x) => x.id));
     // Las notas y los honorarios son del coach: el alumno ve su objetivo y sus informes.
-    const profile = await studentProfile(repo, { ...student, notes: null, billing: null }, true);
-    // Su WhatsApp sí lo ve (lo puede editar); el resto de los honorarios, no.
-    res.json({ ...profile, reports: await repo.listReports(student.id), phone: student.billing?.telefono ?? null });
+    const profile = await studentProfile(repo, { ...student, notes: null, billing: null }, true, voided);
+    // Sesiones donde ya quedó algo anotado (series o cómo le fue): Hoy ofrece «Ver sesión» en vez de «Registrar sesión».
+    const recorded = new Set([
+      ...executions.filter((e) => e.origin !== 'plan').map((e) => e.session_id),
+      ...responses.filter((r) => r.srpe != null || r.duration_min != null || r.note || r.fatigue != null || r.soreness != null || r.pain != null || r.recovery != null).map((r) => r.session_id),
+    ]);
+    // Su WhatsApp sí lo ve (lo puede editar); el resto de los honorarios, no. La modalidad sólo dice cómo es la clase.
+    res.json({
+      ...profile, reports: await repo.listReports(student.id), phone: student.billing?.telefono ?? null,
+      modality: student.billing?.modalidad ?? null, recorded_ids: [...recorded], void_ids: [...voided],
+    });
+  }));
+
+  /** Avances: las marcas del alumno y la mejora que se destaca. Sale de lo mismo que Carga. */
+  router.get('/advances', handle(async (_req, res) => {
+    const student = await me(res);
+    if (!student) return;
+    res.json(buildAdvances(await loadInputFor(repo, student)));
+  }));
+
+  /**
+   * Entrenamiento: lo trabajado por capacidad en la semana o en los últimos 28 días.
+   * Es el cálculo de Carga, recortado a lo que el alumno puede ver: sólo lo realizado,
+   * sin lo previsto, sin notas del profe y sin la conciliación interna.
+   */
+  const studentPeriod = (q: Request['query']): PeriodKind => (q.period === '28d' ? '28d' : 'semana');
+  router.get('/load', handle(async (req, res) => {
+    const student = await me(res);
+    if (!student) return;
+    res.json(studentLoad(buildLoad(await loadInputFor(repo, student), studentPeriod(req.query))));
+  }));
+  router.get('/load/lines', handle(async (req, res) => {
+    const student = await me(res);
+    if (!student) return;
+    const str = (v: unknown): string | undefined => (typeof v === 'string' && v.length <= 200 ? v : undefined);
+    const capacity = str(req.query.capacity);
+    if (!capacity || !isCapacity(capacity)) { fail(res, 400, 'VALIDATION_ERROR', 'Falta la capacidad.'); return; }
+    const out = loadLines(await loadInputFor(repo, student), studentPeriod(req.query), null, {
+      capacity, pattern: str(req.query.pattern), muscle: str(req.query.muscle) || undefined, exercise: str(req.query.exercise) || undefined,
+    });
+    res.json({
+      lines: out.lines.filter((l) => l.done && l.day <= out.period.cut).map((l) => ({
+        session_id: l.session_id, day: l.day, exercise_key: l.exercise_key, name: l.name, text: lineSummary(l),
+        sets: l.done!.sets, estimated: l.origin === 'plan',
+      })),
+    });
   }));
 
   /** El alumno edita sus datos: nombre, edad, WhatsApp y lo que quiere que su profe sepa. */
