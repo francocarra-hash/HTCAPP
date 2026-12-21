@@ -6,7 +6,7 @@ import {
 } from './data';
 import { StudentPicker } from './StudentPicker';
 import { Avatar } from './social';
-import { RoutineCompact } from './RoutineView';
+import { RoutineCompact, SessionNotes } from './RoutineView';
 import { cleanRoutine, newBlock, RoutineBuilder, routineCount } from './RoutineBuilder';
 import { DateInput, Icon, Seg, Sheet, TopHeader } from './ui';
 import { ask } from './dialog';
@@ -262,15 +262,7 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
           )}
           <p className="hint">{cap(longDate(refSession.date))} · {relDays(refSession.date)}{firstStudent ? ` · ${firstName(firstStudent.name)}` : ''}</p>
           <div style={{ display: 'grid', gap: 8, marginTop: 8 }}><RoutineCompact routine={refSession.routine} viewer={undefined} /></div>
-          {refSession.completions.some((c) => Object.values(c.notes).some((v) => v.trim()) || c.comment) && (
-            <div style={{ marginTop: 10 }}>
-              <div className="label">Lo que anotaron</div>
-              {refSession.completions.flatMap((c) => [
-                ...(c.comment ? [`“${c.comment}”`] : []),
-                ...Object.values(c.notes).filter((v) => v.trim()),
-              ]).map((t, i) => <p key={i} className="note-show" style={{ marginTop: 6 }}>{t}</p>)}
-            </div>
-          )}
+          <SessionNotes session={refSession} names={new Map(students.map((x) => [x.id, x.name]))} />
           <div className="actions">
             <button className="btn sm" onClick={async () => {
               if (routine && routineCount(routine) > 0 && !(await ask({ title: '¿Reemplazar lo que armaste?', body: 'Se pierde la rutina que tenés hasta ahora.', confirm: 'Reemplazar' }))) return;

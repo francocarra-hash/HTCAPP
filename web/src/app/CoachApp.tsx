@@ -8,6 +8,7 @@ import {
   ActivityItem, coachApi, daysSince, FinanceData, Mark, socialApi, firstName, initials, localDateOf, longDate, ProcessPhase, Profile, relDays, Session,
   SEX_LABEL, Sex, shortDate, Student, StudentListItem, timeAgo, todayIso, uid, whenLabel, cap,
   DAY2, DAY_LONG_MON, dayNames, perWeek, RoutinePlan,
+  addDays,
 } from './data';
 import { AgendaEditor } from './Agenda';
 import { AttendanceLog, AttendanceRegister, FinanzasView, HoyView, StudentPayments } from './Finance';
@@ -20,7 +21,7 @@ import { CoachProgress } from './Monitoring';
 import { EvalsHome, EvalSummaryCard } from './Evals';
 import { BackupSheet } from './Backup';
 import { RecordSheet } from './Record';
-import { HistoryList, RoutineBlocks } from './RoutineView';
+import { HistoryList, RoutineBlocks, SessionNotes } from './RoutineView';
 import { lastRealized, NextCard, ProcessTimeline } from './StudentApp';
 import { DateInput, Enter, Icon, Seg, Sheet, Skeleton, TabBar, TabDef, TopHeader, useDirection, useToast } from './ui';
 import { useWellnessPending, WellnessCoach, WellnessCoachCard } from './wellness/Coach';
@@ -472,6 +473,7 @@ function StudentList({ students, fin, error, right, onOpen, onCreated, toast, fi
             </span>
             {trainedToday && <span className="pill done">✓ Entrenó hoy</span>}
             {!trainedToday && s.pending_count > 0 && <span className="pill">Rutina asignada</span>}
+            {(s.notes_recent ?? 0) > 0 && <span className="pill accent">{s.notes_recent === 1 ? 'Dejó 1 nota' : `Dejó ${s.notes_recent} notas`}</span>}
             {fin && fs(s.id) && fin.billing(fs(s.id)!).rehab && <span className="pill low">Rehab</span>}
           </span>
         </span>
@@ -692,21 +694,31 @@ function PlanCards({ plans, sessions, studentId, toast, onChanged }: {
   );
 }
 
-function PlanDaysSheet({ plan, onClose, onSaved }: { plan: RoutinePlan; onClose: () => void; onSaved: () => void }) {
-  const [days, setDays] = useState<number[]>(plan.weekdays);
-  const [from, setFrom] = useState(plan.start_on);
-  const [until, setUntil] = useState(plan.end_on ?? '');
+function PlanDaysSheet({ plan, from: src, studentId, onClose, onSaved }: {
+  /** Programación existente: se cambian sus días. */
+  plan?: RoutinePlan;
+  /** Sesión que se quiere repetir cada semana: se crea una programación con su rutina. */
+  from?: Session; studentId?: string;
+  onClose: () => void; onSaved: () => void;
+}) {
+  const [days, setDays] = useState<number[]>(plan?.weekdays ?? []);
+  const [from, setFrom] = useState(plan?.start_on ?? todayIso());
+  const [until, setUntil] = useState(plan?.end_on ?? '');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const toggle = (i: number) => setDays((p) => (p.includes(i) ? p.filter((x) => x !== i) : [...p, i].sort((a, b) => a - b)));
   const save = async () => {
     if (until && until < from) { setErr('La fecha de fin no puede ser anterior al inicio.'); return; }
     setBusy(true); setErr('');
-    try { await coachApi.updatePlan(plan.id, { weekdays: days, start_on: from, end_on: until || null }); onSaved(); }
-    catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+    try {
+      if (plan) await coachApi.updatePlan(plan.id, { weekdays: days, start_on: from, end_on: until || null });
+      else if (src && studentId) await coachApi.createPlan({ student_ids: [studentId], title: src.title, routine: src.routine, weekdays: days, start_on: from, end_on: until || null });
+      onSaved();
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
   return (
-    <Sheet title={plan.title || 'Rutina programada'} onClose={onClose}>
+    <Sheet title={plan ? plan.title || 'Rutina programada' : 'Repetir cada semana'} onClose={onClose}>
+      {src && <p className="hint" style={{ margin: 0 }}>{src.title ? `${src.title} · ` : ''}la misma rutina del {shortDate(src.date)}, en los días que elijas.</p>}
       <div className="field">
         <span className="lab">Días de entrenamiento</span>
         <div className="daychips" role="group" aria-label="Días de entrenamiento">
@@ -722,9 +734,9 @@ function PlanDaysSheet({ plan, onClose, onSaved }: { plan: RoutinePlan; onClose:
           <small>{until ? <button type="button" className="linkbtn" onClick={() => setUntil('')}>Dejar sin fecha de fin</button> : 'Sin fecha de fin'}</small>
         </div>
       </div>
-      <p className="hint" style={{ margin: 0 }}>Cambia las fechas de hoy en adelante. Lo que ya hizo o empezó queda como está.</p>
+      <p className="hint" style={{ margin: 0 }}>{plan ? 'Cambia las fechas de hoy en adelante. Lo que ya hizo o empezó queda como está.' : 'Le aparece en su calendario esos días, todas las semanas, hasta que la des de baja. El historial queda como está.'}</p>
       {err && <p className="err">{err}</p>}
-      <button className="btn primary wide" disabled={busy || !days.length} onClick={save}>{busy ? 'Guardando…' : 'Guardar días'}</button>
+      <button className="btn primary wide" disabled={busy || !days.length} onClick={save}>{busy ? 'Guardando…' : plan ? 'Guardar días' : 'Asignar rutina'}</button>
     </Sheet>
   );
 }
@@ -753,6 +765,10 @@ function StudentDetail({ id, initialTab, fin, reloadFin, all, right, toast, onBa
   // Las sesiones que genera una programación semanal se muestran juntas en su tarjeta, no una por una.
   const planned = (profile?.sessions ?? []).filter((x) => x.status === 'planned' && !x.plan_id && !x.completions.some((c) => c.student_id === id && c.completed_at));
   const partnerIds = last?.participant_ids.filter((p) => p !== id) ?? [];
+  const [repeating, setRepeating] = useState<Session | null>(null);
+  // Lo último que anotó al terminar una rutina (últimos 30 días), a la vista aunque no sea la última sesión.
+  const noted = [...(profile?.sessions ?? [])].reverse().find((x) => x.date >= addDays(todayIso(), -30)
+    && x.completions.some((c) => c.student_id === id && c.completed_at && (c.comment || Object.values(c.notes).some((v) => v.trim()))));
 
   const remove = async (sess: Session) => {
     if (!(await ask({ title: `¿Borrar la sesión del ${longDate(sess.date)}?`, body: sess.participant_ids.length > 1 ? 'Se borra para todos los que la compartían.' : undefined, confirm: 'Borrar', danger: true }))) return;
@@ -793,6 +809,7 @@ function StudentDetail({ id, initialTab, fin, reloadFin, all, right, toast, onBa
                     {Icon.add} Planificar próxima{partnerIds.length ? ` (con ${partnerIds.map((p) => firstName(names.get(p) ?? '')).join(' y ')})` : ''}
                   </button>
                 </div>
+                {noted && <section className="card" style={{ marginTop: 12 }}><SessionNotes session={noted} studentId={id} names={names} context /></section>}
                 <PlanCards plans={profile.plans ?? []} sessions={profile.sessions} studentId={id} toast={toast} onChanged={() => { load(); onChanged(); }} />
                 {planned.map((p) => (
                   <div key={p.id}>
@@ -802,6 +819,9 @@ function StudentDetail({ id, initialTab, fin, reloadFin, all, right, toast, onBa
                         <button className="btn sm" onClick={() => onPlan(p.participant_ids, p)}>{Icon.edit} Editar</button>
                         <button className="btn sm danger" aria-label="Borrar" onClick={() => remove(p)}>{Icon.trash}</button>
                       </div>
+                    </div>
+                    <div className="actions" style={{ marginTop: 6 }}>
+                      <button className="btn sm" onClick={() => setRepeating(p)}>{Icon.calendar} Repetir cada semana</button>
                     </div>
                     <p className="hint" style={{ marginTop: 2 }}>
                       {p.title ? `${p.title} · ` : ''}{p.completions.some((c) => c.checks.length) ? 'La está haciendo' : 'Todavía no la empezó'}
@@ -828,6 +848,7 @@ function StudentDetail({ id, initialTab, fin, reloadFin, all, right, toast, onBa
                     {last.date_note && <div className="phase warn"><span className="ph-tag">Fecha</span><div>{last.date_note}</div></div>}
                     <div className="actions" style={{ marginTop: 8 }}>
                       <button className="btn sm" onClick={() => setRecording(last)}>{Icon.note} Corregir lo realizado</button>
+                      {!last.plan_id && <button className="btn sm" onClick={() => setRepeating(last)}>{Icon.calendar} Repetir cada semana</button>}
                     </div>
                     <RoutineBlocks routine={last.routine} viewer={undefined} completions={last.completions} names={names} />
                   </>
@@ -847,7 +868,7 @@ function StudentDetail({ id, initialTab, fin, reloadFin, all, right, toast, onBa
                   </div>
                 )}
                 <HistoryList sessions={profile.sessions} viewer={undefined} studentId={s.id} names={names}
-                  onEdit={(x) => onPlan(x.participant_ids, x)} onDelete={remove} onRecord={setRecording} />
+                  onEdit={(x) => onPlan(x.participant_ids, x)} onDelete={remove} onRecord={setRecording} onRepeat={setRepeating} />
               </>
             )}
             {tab === 'informes' && (
@@ -872,6 +893,10 @@ function StudentDetail({ id, initialTab, fin, reloadFin, all, right, toast, onBa
                 onDeleted={onDeleted} reload={load} />
             )}
           </Enter>
+          {repeating && (
+            <PlanDaysSheet from={repeating} studentId={s.id} onClose={() => setRepeating(null)}
+              onSaved={() => { setRepeating(null); setTab('rutina'); toast('Rutina asignada: se repite cada semana'); load(); onChanged(); }} />
+          )}
           {recording && (
             <RecordSheet session={recording} studentId={s.id} studentName={s.name} mode="coach" toast={toast}
               onClose={() => setRecording(null)} onSaved={load} />

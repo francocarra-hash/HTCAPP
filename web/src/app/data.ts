@@ -122,6 +122,8 @@ export interface StudentListItem extends Student {
   last_date: string | null;
   pending_count: number;
   last_completed_at: string | null;
+  /** Notas que dejó al terminar rutinas en la última semana. */
+  notes_recent?: number;
   next_session: Occurrence | null;
   partners: string[];
 }
@@ -750,6 +752,19 @@ export function groupLabels(r: Routine): Map<string, string> {
 }
 
 export const itemText = (it: RoutineItem): string => `${it.name} ${it.dose}`.trim();
+
+/** Lo que un alumno anotó en una sesión: una nota por ejercicio (con su nombre) y el comentario del final. */
+export interface NoteGroup { student_id: string; at: string | null; done: boolean; comment: string | null; notes: Array<{ item: string; note: string }> }
+export function sessionNotes(s: Session, studentId?: string): NoteGroup[] {
+  const names = new Map(s.routine.blocks.flatMap((b) => b.groups.flatMap((g) => g.items)).map((it) => [it.id, it.name]));
+  return s.completions
+    .filter((c) => !studentId || c.student_id === studentId)
+    .map((c) => ({
+      student_id: c.student_id, at: c.completed_at ?? null, done: Boolean(c.completed_at), comment: c.comment?.trim() || null,
+      notes: Object.entries(c.notes).filter(([, v]) => v.trim()).map(([id, note]) => ({ item: names.get(id) ?? 'Ejercicio', note: note.trim() })),
+    }))
+    .filter((g) => g.comment || g.notes.length);
+}
 
 export function routineSummary(r: Routine): string {
   if (!r.blocks.length) return r.note ?? 'Sin bloques';

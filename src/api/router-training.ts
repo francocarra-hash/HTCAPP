@@ -576,6 +576,9 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
           last_date: realized[realized.length - 1]?.date ?? null,
           pending_count: mine.filter((x) => x.status === 'planned' && !doneIds.has(x.id) && x.date >= today).length,
           last_completed_at: lastCompleted,
+          // Notas o comentario que dejó al terminar una rutina en la última semana: el profe lo ve en la lista.
+          notes_recent: own.filter((c) => c.completed_at && c.completed_at.slice(0, 10) >= addDaysIso(today, -7))
+            .reduce((n, c) => n + Object.values(c.notes).filter((v) => v.trim()).length + (c.comment ? 1 : 0), 0),
           next_session: nextSessions(s.schedule, 1)[0] ?? null,
           partners: [...partners].map((p) => names.get(p) ?? '—'),
         };

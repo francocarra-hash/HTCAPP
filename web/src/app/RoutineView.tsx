@@ -2,7 +2,7 @@ import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 're
 import {
   CAP_LABEL, CapacityId, capacityMix, checkableItems, Completion, firstName, fold, groupLabels, itemText, KIND_LABEL, longDate,
   Routine, RoutineBlock, RoutineItem, routineSummary, Session, shortDate, studentApi, timeAgo, cap, emptyResponse,
-  ExecutionDraft, RecordData, minText, SRPE_LABEL, timerMinutes, timerState, TimerAction,
+  ExecutionDraft, RecordData, minText, SRPE_LABEL, timerMinutes, timerState, TimerAction, sessionNotes,
 } from './data';
 import { QuickLog, setsSummary, skipped } from './Record';
 import { CapTag, Icon } from './ui';
@@ -214,6 +214,34 @@ function SessionIntro({ routine, total, onCap }: { routine: Routine; total: numb
 
 const FEEL = ['Muy duro', 'Duro', 'Bien', 'Muy bien', 'Genial'];
 const hhmm = (ms: number): string => new Date(ms).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false });
+
+/** Lo que anotó cada alumno en una sesión, con el nombre del ejercicio al lado de cada nota. */
+export function SessionNotes({ session, studentId, names, context }: {
+  session: Session; studentId?: string; names?: Map<string, string>;
+  /** Suma de qué sesión son (cuando la lista se muestra fuera de la sesión). */
+  context?: boolean;
+}) {
+  const groups = sessionNotes(session, studentId);
+  if (!groups.length) return null;
+  return (
+    <div className="snotes">
+      {groups.map((g) => {
+        const who = firstName(names?.get(g.student_id) ?? '');
+        return (
+          <div key={g.student_id} className="snotes-g">
+            <div className="label">
+              Lo que anotó{who ? ` ${who}` : ''}
+              {context ? ` · ${session.title ? `${session.title} · ` : ''}${shortDate(session.date)}` : ''}
+              {g.done && g.at ? ` · la terminó ${timeAgo(g.at)}` : ' · todavía no la terminó'}
+            </div>
+            {g.comment && <p className="snote"><b>Al terminar</b><span>“{g.comment}”</span></p>}
+            {g.notes.map((n, i) => <p key={i} className="snote"><b>{n.item}</b><span>{n.note}</span></p>)}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 /**
  * Resumen al finalizar: el reloj queda frenado de forma provisional. Desde acá se guarda
@@ -622,7 +650,7 @@ export function RoutineCompact({ routine, viewer }: { routine: Routine; viewer: 
   );
 }
 
-export function HistoryList({ sessions, viewer, studentId, names, onEdit, onDelete, onRecord, initialOpen }: {
+export function HistoryList({ sessions, viewer, studentId, names, onEdit, onDelete, onRecord, onRepeat, initialOpen }: {
   /** Sesión que arranca desplegada (cuando se llega desde Hoy o Progreso). */
   initialOpen?: string | null;
   sessions: Session[];
@@ -635,6 +663,8 @@ export function HistoryList({ sessions, viewer, studentId, names, onEdit, onDele
   onDelete?: (s: Session) => void;
   /** Registrar lo realizado (series, esfuerzo, respuesta). */
   onRecord?: (s: Session) => void;
+  /** Profe: programar esta misma rutina por días de la semana. */
+  onRepeat?: (s: Session) => void;
 }) {
   const [openIds, setOpenIds] = useState<Set<string>>(() => new Set(initialOpen ? [initialOpen] : []));
   // Al llegar con una sesión elegida, queda a la vista aunque sea vieja.
@@ -681,13 +711,15 @@ export function HistoryList({ sessions, viewer, studentId, names, onEdit, onDele
                 {names && s.completions.filter((c) => c.completed_at || Object.keys(c.notes).length).map((c) => (
                   <div className="line" key={c.student_id}>
                     <b>{firstName(names.get(c.student_id) ?? '—')} {c.completed_at ? `terminó ${timeAgo(c.completed_at)}` : 'está haciéndola'}</b>
-                    <span>{c.checks.length} ejercicios tildados{c.feeling ? ` · se sintió ${c.feeling}/5` : ''}{c.comment ? ` · “${c.comment}”` : ''}</span>
+                    <span>{c.checks.length} ejercicios tildados{c.feeling ? ` · se sintió ${c.feeling}/5` : ''}</span>
                   </div>
                 ))}
-                {(onEdit || onDelete || onRecord) && (
+                {names && <SessionNotes session={s} names={names} />}
+                {(onEdit || onDelete || onRecord || onRepeat) && (
                   <div className="actions" style={{ marginTop: 0 }}>
                     {onRecord && <button className="btn" onClick={() => onRecord(s)}>{Icon.note} {viewer ? 'Anotar lo que hice' : 'Corregir lo realizado'}</button>}
                     {onEdit && <button className="btn" onClick={() => onEdit(s)}>{Icon.edit} Editar</button>}
+                    {onRepeat && !s.plan_id && <button className="btn" onClick={() => onRepeat(s)}>{Icon.calendar} Repetir cada semana</button>}
                     {onDelete && <button className="btn danger" onClick={() => onDelete(s)}>{Icon.trash} Borrar</button>}
                   </div>
                 )}
