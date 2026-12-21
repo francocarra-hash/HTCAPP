@@ -80,7 +80,11 @@ export interface RoutineBlock { id: string; kind: BlockKind; title: string; roun
 /** Igual que en el servidor: lo marcado gana; si no, se deduce del título del bloque. */
 export const isWarmup = (b: Pick<RoutineBlock, 'title' | 'warmup'>): boolean =>
   b.warmup ?? /(entrada en calor|calentamiento|warm ?-?up)/.test(fold(b.title));
-export interface Routine { blocks: RoutineBlock[]; note?: string | null }
+export interface Routine {
+  blocks: RoutineBlock[]; note?: string | null;
+  /** Duración estimada por el profe, en minutos (opcional). */
+  est_min?: number | null;
+}
 
 export const KIND_LABEL: Record<BlockKind, string> = {
   list: 'Lista', circuit: 'Circuito', superset: 'Superseries', notes: 'Notas',
@@ -130,6 +134,30 @@ export interface Completion {
   completed_at: string | null;
   feeling: number | null;
   comment: string | null;
+  /** Cronómetro: inicio, fin y cada pausa (`to` null = en pausa ahora). */
+  started_at?: string | null;
+  ended_at?: string | null;
+  pauses?: TimerPause[];
+}
+export interface TimerPause { from: string; to: string | null }
+export type TimerAction = 'start' | 'pause' | 'resume' | 'stop' | 'reopen';
+
+/** Asignación semanal: una rutina para ciertos días de la semana (0 = lunes … 6 = domingo). */
+export interface RoutinePlan {
+  id: string; student_id: string; title: string | null; routine: Routine; weekdays: number[];
+  start_on: string; end_on: string | null; ended_at: string | null;
+}
+
+export interface TimeBucket { from: string; to: string; sessions: number; with_time: number; minutes: number }
+export interface TimeEntry {
+  session_id: string; date: string; title: string | null; start: string | null; end: string | null;
+  minutes: number; total_min: number | null; pause_min: number | null; est_min: number | null; incomplete: boolean;
+}
+/** Tiempos de entrenamiento (sin pausas; las sesiones sin guardar no entran). */
+export interface TimeStats {
+  today: string; week: TimeBucket; month: TimeBucket; avg_min: number | null;
+  compare: { sessions: number; planned: number; done: number } | null;
+  per_week: number; usual_start: { hour: number; sessions: number; of: number } | null; history: TimeEntry[];
 }
 
 export interface Session {
@@ -146,6 +174,8 @@ export interface Session {
   completions: Completion[];
   /** Guardada sola al marcar presente (mientras el profe no la edite): de qué sesión es copia, la misma si era una asignada, o 'none'. */
   auto_from?: string | null;
+  /** Programación semanal que generó esta sesión. */
+  plan_id?: string | null;
 }
 
 /** Envío automático de la copia de seguridad por mail (los viernes). */
@@ -220,6 +250,12 @@ export interface Profile {
   recorded_ids?: string[];
   /** Sólo en la vista del alumno: sesiones que no cuentan como hechas (anuladas o con ausencia). */
   void_ids?: string[];
+  /** Programaciones semanales vigentes y hasta qué fecha ya tienen su sesión generada. */
+  plans?: RoutinePlan[];
+  plans_through?: string;
+  /** Sólo en la vista del alumno: minutos sin pausas guardados por sesión, y la hora del servidor. */
+  minutes?: Record<string, number>;
+  now?: string;
 }
 
 // ── finanzas ────────────────────────────────────────────────────────────────
@@ -561,6 +597,12 @@ export const coachApi = {
     req<{ sessions: PreviewSession[]; warnings: string[] }>('/training/sessions/preview', json('POST', { text, student_ids, default_date })),
   saveSessions: (text: string, student_ids: string[], default_date: string) =>
     req<{ sessions: Session[]; skipped: number; warnings: string[] }>('/training/sessions', json('POST', { text, student_ids, default_date })),
+  createPlan: (body: { student_ids: string[]; title: string | null; routine: Routine; weekdays: number[]; start_on: string; end_on: string | null }) =>
+    req<{ plans: RoutinePlan[] }>('/training/plans', json('POST', body)),
+  updatePlan: (id: string, body: { weekdays?: number[]; start_on?: string; end_on?: string | null }) =>
+    req<{ plan: RoutinePlan }>(`/training/plans/${id}`, json('PATCH', body)),
+  endPlan: (id: string) => req<{ plan: RoutinePlan }>(`/training/plans/${id}/end`, json('POST', {})),
+  studentTime: (id: string) => req<TimeStats>(`/training/students/${id}/time`),
   createRoutine: (body: { date: string; title: string | null; status: 'planned' | 'done'; participant_ids: string[]; routine: Routine }) =>
     req<{ session: Session }>('/training/sessions/routine', json('POST', body)),
   updateSession: (id: string, body: { date?: string; title?: string | null; status?: 'planned' | 'done'; participant_ids?: string[]; routine?: Routine; change_category?: ChangeCategory | null; change_reason?: string | null }) =>
@@ -633,8 +675,11 @@ export const studentApi = {
   me: () => req<Profile>('/me'),
   progress: (sessionId: string, body: { checks?: string[]; notes?: Record<string, string> }) =>
     req<{ completion: Completion }>(`/me/sessions/${sessionId}/progress`, json('PUT', body)),
-  complete: (sessionId: string, body: { checks?: string[]; notes?: Record<string, string>; feeling?: number | null; comment?: string | null }) =>
-    req<{ completion: Completion }>(`/me/sessions/${sessionId}/complete`, json('POST', body)),
+  complete: (sessionId: string, body: { checks?: string[]; notes?: Record<string, string>; feeling?: number | null; comment?: string | null; ended_at?: string; srpe?: number | null }) =>
+    req<{ completion: Completion; minutes: number | null }>(`/me/sessions/${sessionId}/complete`, json('POST', body)),
+  timer: (sessionId: string, action: TimerAction) =>
+    req<{ completion: Completion; now: string }>(`/me/sessions/${sessionId}/timer`, json('POST', { action })),
+  time: () => req<TimeStats>('/me/time'),
   changePassword: (current: string, next: string) => req<{ ok: true }>('/me/password', json('POST', { current, next })),
   reportSeen: (id: string) => req<{ ok: true }>(`/me/reports/${id}/seen`, json('POST', {})),
   updateMe: (body: { name?: string; age?: number | null; phone?: string | null; about?: string | null }) =>
@@ -1010,3 +1055,67 @@ export const evalApi = {
   remove: (id: string) => req<{ ok: true }>(`/training/evals/${id}`, json('DELETE')),
   mine: () => req<{ cycles: StudentCycle[]; advances?: EvalAdvance[] }>('/me/evals'),
 };
+
+// ── calendario de rutinas y cronómetro ──────────────────────────────────────
+
+/** Lu … Do, con el lunes primero (como en la programación semanal y en Wellness). */
+export const DAY2 = ['Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá', 'Do'];
+export const DAY_LONG_MON = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+/** 0 = lunes … 6 = domingo. */
+export const weekdayMon = (iso: string): number => (new Date(`${iso}T12:00:00`).getDay() + 6) % 7;
+export const mondayOf = (iso: string): string => addDays(iso, -weekdayMon(iso));
+/** «3 días por semana», «Todos los días». */
+export const perWeek = (n: number): string => (n === 7 ? 'Todos los días' : n === 1 ? '1 día por semana' : `${n} días por semana`);
+/** «Lunes, miércoles y sábado». */
+export function dayNames(days: number[]): string {
+  const names = [...days].sort((a, b) => a - b).map((d) => DAY_LONG_MON[d]!);
+  if (!names.length) return '';
+  const text = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} y ${names[names.length - 1]}`;
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+/** ¿A esa fecha le toca la programación? */
+export const planOn = (p: RoutinePlan, date: string): boolean =>
+  !p.ended_at && date >= p.start_on && (!p.end_on || date <= p.end_on) && p.weekdays.includes(weekdayMon(date));
+
+export type TimerState = 'idle' | 'running' | 'paused' | 'stopped';
+export function timerState(c: Completion | undefined | null): TimerState {
+  if (!c?.started_at) return 'idle';
+  if (c.ended_at) return 'stopped';
+  return (c.pauses ?? []).some((p) => p.to == null) ? 'paused' : 'running';
+}
+/** Segundos del reloj: total, en pausa y sin pausas. `end` reemplaza al fin guardado (para corregirlo). */
+export function timerSeconds(c: Completion | undefined | null, nowMs: number, end?: number): { total: number; paused: number; active: number } {
+  if (!c?.started_at) return { total: 0, paused: 0, active: 0 };
+  const start = Date.parse(c.started_at);
+  const stop = Math.max(start, end ?? (c.ended_at ? Date.parse(c.ended_at) : nowMs));
+  let paused = 0;
+  let cursor = start;
+  for (const p of [...(c.pauses ?? [])].sort((a, b) => Date.parse(a.from) - Date.parse(b.from))) {
+    const from = Math.max(cursor, Math.min(stop, Date.parse(p.from)));
+    const to = Math.max(from, Math.min(stop, p.to == null ? stop : Date.parse(p.to)));
+    paused += to - from;
+    cursor = to;
+  }
+  const total = stop - start;
+  return { total: Math.round(total / 1000), paused: Math.round(paused / 1000), active: Math.round((total - paused) / 1000) };
+}
+/** Minutos como los guarda el servidor: total, sin pausas y, por diferencia, las pausas. */
+export function timerMinutes(c: Completion | undefined | null, nowMs: number, end?: number): { total: number; active: number; pauses: number } {
+  const s = timerSeconds(c, nowMs, end);
+  const total = Math.round(s.total / 60);
+  const active = Math.min(total, Math.round(s.active / 60));
+  return { total, active, pauses: total - active };
+}
+/** 00:32:47 */
+export const clockText = (secs: number): string => {
+  const s = Math.max(0, Math.floor(secs));
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(Math.floor(s / 3600))}:${p(Math.floor((s % 3600) / 60))}:${p(s % 60)}`;
+};
+/** «54 min», «1 h 05 min». */
+export const minText = (m: number): string => (m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min` : `${m} min`);
+
+/** Diferencia entre la hora del servidor y la del celular: el reloj no depende de que el celular esté en hora. */
+let clockSkew = 0;
+export const syncClock = (serverNow: string | undefined): void => { if (serverNow) clockSkew = Date.parse(serverNow) - Date.now(); };
+export const serverNow = (): number => Date.now() + clockSkew;

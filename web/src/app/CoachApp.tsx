@@ -7,6 +7,7 @@ import { AssessmentSummary } from '../v3/types';
 import {
   ActivityItem, coachApi, daysSince, FinanceData, Mark, socialApi, firstName, initials, localDateOf, longDate, ProcessPhase, Profile, relDays, Session,
   SEX_LABEL, Sex, shortDate, Student, StudentListItem, timeAgo, todayIso, uid, whenLabel, cap,
+  DAY2, DAY_LONG_MON, dayNames, perWeek, RoutinePlan,
 } from './data';
 import { AgendaEditor } from './Agenda';
 import { AttendanceLog, AttendanceRegister, FinanzasView, HoyView, StudentPayments } from './Finance';
@@ -21,7 +22,7 @@ import { BackupSheet } from './Backup';
 import { RecordSheet } from './Record';
 import { HistoryList, RoutineBlocks } from './RoutineView';
 import { lastRealized, NextCard, ProcessTimeline } from './StudentApp';
-import { Enter, Icon, Seg, Sheet, Skeleton, TabBar, TabDef, TopHeader, useDirection, useToast } from './ui';
+import { DateInput, Enter, Icon, Seg, Sheet, Skeleton, TabBar, TabDef, TopHeader, useDirection, useToast } from './ui';
 import { useWellnessPending, WellnessCoach, WellnessCoachCard } from './wellness/Coach';
 import { forceTheme } from './theme';
 import { ask } from './dialog';
@@ -89,6 +90,8 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
   const [students, setStudents] = useState<StudentListItem[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  // Vista de Alumnos: «Vigentes» cada vez que se entra desde el menú; lo que el profe elija se respeta mientras recorre.
+  const [listFilter, setListFilter] = useState<ListFilter>('vigentes');
   const [plan, setPlan] = useState<PlanCtx>({ key: 0, ids: [], editing: null });
   const [writing, setWriting] = useState(false);
   const [backup, setBackup] = useState(false);
@@ -146,10 +149,11 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
   const go = (t: Tab) => {
     if (t === 'mas' && IN_MAS.includes(tab)) { setTab('mas'); return; }
     if (t === tab) {
-      if (t === 'alumnos') setSelected(null);
+      if (t === 'alumnos' && selected) { setSelected(null); setListFilter('vigentes'); }
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
+    if (t === 'alumnos') { setSelected(null); setListFilter('vigentes'); }
     if (t === 'planificar' && !plan.editing && !plan.ids.length && selected) setPlan({ key: Date.now(), ids: [selected], editing: null });
     setTab(t);
     window.scrollTo(0, 0);
@@ -271,7 +275,7 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
                     }}
                   />
                 )
-                : <StudentList students={students} fin={fin} error={listError} right={right} onOpen={openStudent}
+                : <StudentList students={students} fin={fin} error={listError} right={right} onOpen={openStudent} filter={listFilter} setFilter={setListFilter}
                     onCreated={(id) => { refresh(); openStudent(id); }} toast={showToast} />
               )}
               {tab === 'planificar' && (
@@ -404,16 +408,23 @@ function ActivitySheet({ data, avisos, vistos, onAvisos, onClose, onSeen, onOpen
 
 // ── lista de alumnos ────────────────────────────────────────────────────────
 
-type ListFilter = 'todos' | 'rehab' | 'asinc' | 'pausa' | 'baja';
+type ListFilter = 'vigentes' | 'todos' | 'rehab' | 'asinc' | 'pausa' | 'baja';
 
-function StudentList({ students, fin, error, right, onOpen, onCreated, toast }: {
+function StudentList({ students, fin, error, right, onOpen, onCreated, toast, filter, setFilter }: {
   students: StudentListItem[] | null; fin: ReturnType<typeof makeFin> | null; error: string | null; right: ReactNode;
   onOpen: (id: string) => void; onCreated: (id: string) => void; toast: (m: string) => void;
+  filter: ListFilter; setFilter: (f: ListFilter) => void;
 }) {
   const [q, setQ] = useState('');
-  const [filter, setFilter] = useState<ListFilter>('todos');
   const fs = (id: string) => fin?.students.find((x) => x.id === id);
+  // Vigente: el mismo criterio que ya usa la app (ni en pausa ni de baja).
+  const vigente = (s: StudentListItem) => {
+    const x = fs(s.id);
+    if (fin && x) return fin.estado(x).estado === 'activo';
+    return Boolean(s.next_session) || s.pending_count > 0 || (daysSince(s.last_date) ?? 0) <= 60;
+  };
   const matches = (s: StudentListItem) => {
+    if (filter === 'vigentes') return vigente(s);
     if (filter === 'todos' || !fin) return true;
     const x = fs(s.id);
     if (!x) return false;
@@ -423,6 +434,7 @@ function StudentList({ students, fin, error, right, onOpen, onCreated, toast }: 
     return est === filter;
   };
   const counts = (k: ListFilter) => (students ?? []).filter((s) => {
+    if (k === 'vigentes') return vigente(s);
     if (!fin) return false;
     const x = fs(s.id);
     if (!x) return false;
@@ -437,10 +449,8 @@ function StudentList({ students, fin, error, right, onOpen, onCreated, toast }: 
   // Sin agenda, sin rutina asignada y sin entrenar hace más de 2 meses: van aparte (salvo al buscar).
   const isOld = (s: StudentListItem) => {
     if (q || filter !== 'todos') return false;
-    const x = fs(s.id);
     // Baja o en pausa (cargado o automático: sin entrenar hace más de 2 meses) van aparte.
-    if (fin && x) return fin.estado(x).estado !== 'activo';
-    return !s.next_session && !s.pending_count && (daysSince(s.last_date) ?? 0) > 60;
+    return !vigente(s);
   };
   const current = shown.filter((s) => !isOld(s))
     .sort((a, b) => (a.next_session?.date ?? '9999').localeCompare(b.next_session?.date ?? '9999') || a.name.localeCompare(b.name));
@@ -488,12 +498,13 @@ function StudentList({ students, fin, error, right, onOpen, onCreated, toast }: 
           {students.length > 5 && (
             <input className="search" type="search" placeholder="Buscar alumno…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar alumno" style={{ marginTop: 12 }} />
           )}
-          {fin && (['rehab', 'asinc', 'pausa', 'baja'] as ListFilter[]).some((k) => counts(k)) && (
-            <div className="filters" role="group" aria-label="Filtrar alumnos">
+          {students.length > 0 && (
+            <div className="filters" role="group" aria-label="Vista de alumnos">
+              <button className="tog" aria-pressed={filter === 'vigentes'} onClick={() => setFilter('vigentes')}>Vigentes <span style={{ opacity: .7 }}>{counts('vigentes')}</span></button>
               <button className="tog" aria-pressed={filter === 'todos'} onClick={() => setFilter('todos')}>Todos</button>
-              {([['rehab', 'Rehab'], ['asinc', 'Asincrónicos'], ['pausa', 'En pausa'], ['baja', 'Baja']] as Array<[ListFilter, string]>)
-                .filter(([k]) => counts(k)).map(([k, l]) => (
-                  <button key={k} className="tog" aria-pressed={filter === k} onClick={() => setFilter(filter === k ? 'todos' : k)}>{l} <span style={{ opacity: .7 }}>{counts(k)}</span></button>
+              {fin && ([['rehab', 'Rehab'], ['asinc', 'Asincrónicos'], ['pausa', 'En pausa'], ['baja', 'Baja']] as Array<[ListFilter, string]>)
+                .filter(([k]) => counts(k) || filter === k).map(([k, l]) => (
+                  <button key={k} className="tog" aria-pressed={filter === k} onClick={() => setFilter(k)}>{l} <span style={{ opacity: .7 }}>{counts(k)}</span></button>
                 ))}
             </div>
           )}
@@ -502,7 +513,10 @@ function StudentList({ students, fin, error, right, onOpen, onCreated, toast }: 
           ) : (
             <div>
               {current.map(row)}
-              {q && !shown.length && <p className="empty">Ningún alumno se llama así.</p>}
+              {!shown.length && (
+                <p className="empty">{q ? (filter === 'todos' ? 'Ningún alumno se llama así.' : 'Ningún alumno de esta vista se llama así.')
+                  : filter === 'vigentes' ? 'No hay alumnos vigentes' : 'No hay alumnos en esta vista.'}</p>
+              )}
               {older.length > 0 && (
                 <details className="older">
                   <summary>
@@ -629,6 +643,92 @@ function CredentialsSheet({ student, password, toast, onClose }: { student: Stud
 
 // ── perfil del alumno (vista del coach) ─────────────────────────────────────
 
+/** Rutinas asignadas por días de la semana: qué días, desde cuándo, cambiar los días o darla de baja. */
+function PlanCards({ plans, sessions, studentId, toast, onChanged }: {
+  plans: RoutinePlan[]; sessions: Session[]; studentId: string; toast: (m: string) => void; onChanged: () => void;
+}) {
+  const [editing, setEditing] = useState<RoutinePlan | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const today = todayIso();
+  if (!plans.length) return null;
+  const end = async (p: RoutinePlan) => {
+    if (!(await ask({
+      title: '¿Dar de baja esta rutina?', confirm: 'Dar de baja', danger: true,
+      body: 'Deja de repetirse y se quitan las fechas que faltaban. Lo que ya hizo queda en su historial.',
+    }))) return;
+    try { await coachApi.endPlan(p.id); toast('Rutina dada de baja'); onChanged(); } catch (e) { toast((e as Error).message); }
+  };
+  return (
+    <>
+      {plans.map((p) => {
+        const mine = sessions.filter((x) => x.plan_id === p.id);
+        const done = mine.filter((x) => x.completions.some((c) => c.student_id === studentId && c.completed_at) || x.status === 'done').length;
+        const next = mine.find((x) => x.date >= today && x.status === 'planned' && !x.completions.some((c) => c.student_id === studentId && c.completed_at));
+        return (
+          <section className="card plancard" key={p.id}>
+            <div className="card-h">
+              <div><div className="label">Rutina programada</div><h2>{p.title || 'Rutina'}</h2></div>
+              <span className="pill accent">{perWeek(p.weekdays.length)}</span>
+            </div>
+            <div className="daychips ro" aria-label={`Días: ${dayNames(p.weekdays)}`}>
+              {DAY2.map((l, i) => <span key={i} className={p.weekdays.includes(i) ? 'on' : undefined}>{l}</span>)}
+            </div>
+            <p className="hint" style={{ marginTop: 8 }}>
+              Desde el {shortDate(p.start_on)} · {p.end_on ? `hasta el ${shortDate(p.end_on)}` : 'sin fecha de fin'}
+              {p.routine.est_min ? ` · ${p.routine.est_min} min estimados` : ''}
+              {next ? ` · próxima: ${shortDate(next.date)}` : ''}{done ? ` · ${done} ${done === 1 ? 'hecha' : 'hechas'}` : ''}
+            </p>
+            <div className="actions" style={{ marginTop: 10 }}>
+              <button className="btn sm" onClick={() => setEditing(p)}>{Icon.edit} Cambiar días</button>
+              <button className="btn sm" onClick={() => setOpen(open === p.id ? null : p.id)} aria-expanded={open === p.id}>{open === p.id ? 'Ocultar rutina' : 'Ver rutina'}</button>
+              <button className="btn sm danger" onClick={() => end(p)}>Dar de baja</button>
+            </div>
+            {open === p.id && <div style={{ marginTop: 12 }}><RoutineBlocks routine={p.routine} viewer={undefined} defaultOpen={null} /></div>}
+          </section>
+        );
+      })}
+      {editing && <PlanDaysSheet plan={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); toast('Días actualizados'); onChanged(); }} />}
+    </>
+  );
+}
+
+function PlanDaysSheet({ plan, onClose, onSaved }: { plan: RoutinePlan; onClose: () => void; onSaved: () => void }) {
+  const [days, setDays] = useState<number[]>(plan.weekdays);
+  const [from, setFrom] = useState(plan.start_on);
+  const [until, setUntil] = useState(plan.end_on ?? '');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const toggle = (i: number) => setDays((p) => (p.includes(i) ? p.filter((x) => x !== i) : [...p, i].sort((a, b) => a - b)));
+  const save = async () => {
+    if (until && until < from) { setErr('La fecha de fin no puede ser anterior al inicio.'); return; }
+    setBusy(true); setErr('');
+    try { await coachApi.updatePlan(plan.id, { weekdays: days, start_on: from, end_on: until || null }); onSaved(); }
+    catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <Sheet title={plan.title || 'Rutina programada'} onClose={onClose}>
+      <div className="field">
+        <span className="lab">Días de entrenamiento</span>
+        <div className="daychips" role="group" aria-label="Días de entrenamiento">
+          {DAY2.map((l, i) => <button key={i} type="button" aria-pressed={days.includes(i)} aria-label={DAY_LONG_MON[i]} onClick={() => toggle(i)}>{l}</button>)}
+        </div>
+        <small className={days.length ? 'daysum' : undefined}>{days.length ? <><b>{perWeek(days.length)}</b>{days.length < 7 ? ` · ${dayNames(days)}` : ''}</> : 'Elegí al menos un día.'}</small>
+      </div>
+      <div className="fields" style={{ marginTop: 0 }}>
+        <div className="field"><label htmlFor="pd-from">Desde</label><DateInput id="pd-from" value={from} onChange={(e) => setFrom(e.target.value)} /></div>
+        <div className="field">
+          <label htmlFor="pd-until">Hasta</label>
+          <DateInput id="pd-until" value={until} min={from} onChange={(e) => setUntil(e.target.value)} />
+          <small>{until ? <button type="button" className="linkbtn" onClick={() => setUntil('')}>Dejar sin fecha de fin</button> : 'Sin fecha de fin'}</small>
+        </div>
+      </div>
+      <p className="hint" style={{ margin: 0 }}>Cambia las fechas de hoy en adelante. Lo que ya hizo o empezó queda como está.</p>
+      {err && <p className="err">{err}</p>}
+      <button className="btn primary wide" disabled={busy || !days.length} onClick={save}>{busy ? 'Guardando…' : 'Guardar días'}</button>
+    </Sheet>
+  );
+}
+
 function StudentDetail({ id, initialTab, fin, reloadFin, all, right, toast, onBack, onDeleted, onChanged, onPlan, onWellness, onEvaluate, onOpenAssessment }: {
   id: string; initialTab: DetailTab; fin: ReturnType<typeof makeFin> | null; reloadFin: () => void;
   all: StudentListItem[]; right: ReactNode; toast: (m: string) => void;
@@ -650,7 +750,8 @@ function StudentDetail({ id, initialTab, fin, reloadFin, all, right, toast, onBa
   const names = useMemo(() => new Map(all.map((s) => [s.id, s.name])), [all]);
   const s = profile?.student;
   const last = profile ? lastRealized(profile) : undefined;
-  const planned = (profile?.sessions ?? []).filter((x) => x.status === 'planned' && !x.completions.some((c) => c.student_id === id && c.completed_at));
+  // Las sesiones que genera una programación semanal se muestran juntas en su tarjeta, no una por una.
+  const planned = (profile?.sessions ?? []).filter((x) => x.status === 'planned' && !x.plan_id && !x.completions.some((c) => c.student_id === id && c.completed_at));
   const partnerIds = last?.participant_ids.filter((p) => p !== id) ?? [];
 
   const remove = async (sess: Session) => {
@@ -692,6 +793,7 @@ function StudentDetail({ id, initialTab, fin, reloadFin, all, right, toast, onBa
                     {Icon.add} Planificar próxima{partnerIds.length ? ` (con ${partnerIds.map((p) => firstName(names.get(p) ?? '')).join(' y ')})` : ''}
                   </button>
                 </div>
+                <PlanCards plans={profile.plans ?? []} sessions={profile.sessions} studentId={id} toast={toast} onChanged={() => { load(); onChanged(); }} />
                 {planned.map((p) => (
                   <div key={p.id}>
                     <div className="card-h" style={{ marginTop: 20 }}>
@@ -729,7 +831,7 @@ function StudentDetail({ id, initialTab, fin, reloadFin, all, right, toast, onBa
                     </div>
                     <RoutineBlocks routine={last.routine} viewer={undefined} completions={last.completions} names={names} />
                   </>
-                ) : !planned.length && <p className="empty">Todavía no tiene sesiones. Planificale la primera.</p>}
+                ) : !planned.length && !(profile.plans ?? []).length && <p className="empty">Todavía no tiene sesiones. Planificale la primera.</p>}
               </>
             )}
             {tab === 'progreso' && (

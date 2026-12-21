@@ -43,7 +43,6 @@ export function HoyView({ fin, right, onOpen, onAttendance, reload, toast }: {
   }
   const hoy = fin.programados(today);
   const presentes = hoy.filter((x) => fin.marca(x.s.id, today) === 'p').length;
-  const informes = fin.activos().map((s) => ({ s, r: fin.informePendiente(s) })).filter((x) => x.r);
   const cerca = fin.activos().filter((s) => !fin.isAsinc(s)).map((s) => ({ s, n: fin.racha(s) })).filter((x) => x.n >= 2).sort((a, b) => b.n - a.n);
   const asinc = fin.activos().filter(fin.isAsinc).map((s) => ({ s, p: fin.estadoProg(s) }));
 
@@ -66,20 +65,6 @@ export function HoyView({ fin, right, onOpen, onAttendance, reload, toast }: {
         <Ahora fin={fin} onOpen={onOpen} onAttendance={onAttendance} />
 
         <Attendance fin={fin} day={f} setDay={setDay} onOpen={onOpen} onAttendance={onAttendance} onMove={(id, de) => setMoving({ id, de })} onCalendar={() => setCal(true)} reload={reload} toast={toast} />
-
-        {informes.length > 0 && (
-          <section className="card">
-            <div className="card-h"><h2>Informes para entregar</h2><span className="mini">cada 4 semanas</span></div>
-            <div className="rows">
-              {informes.map(({ s, r }) => (
-                <button key={s.id} className="frow" onClick={() => onOpen(s.id, 'informes')}>
-                  <span className="fw"><b>{s.name}</b><small>Ciclo {r!.n} · {shortDate(r!.start)} al {shortDate(r!.end)}</small></span>
-                  <span className="pill low">Preparar</span>
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
 
         {cerca.length > 0 && (
           <section className="card">

@@ -53,7 +53,30 @@ export interface NewSession {
    * hecha, o 'none' si no había ninguna anterior para copiar.
    */
   auto_from?: string | null;
+  /** Programación semanal que generó esta sesión (null = cargada a mano). */
+  plan_id?: string | null;
 }
+
+/** Asignación semanal: una rutina para ciertos días de la semana de un alumno. */
+export interface RoutinePlan {
+  id: string;
+  student_id: string;
+  title: string | null;
+  routine: Routine;
+  /** 0 = lunes … 6 = domingo. */
+  weekdays: number[];
+  start_on: string;
+  /** null = sin fecha de fin. */
+  end_on: string | null;
+  /** Hasta qué fecha ya se generaron las sesiones. */
+  synced_to: string | null;
+  /** Dada de baja por el profe. */
+  ended_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+export type NewRoutinePlan = Pick<RoutinePlan, 'student_id' | 'title' | 'routine' | 'weekdays' | 'start_on' | 'end_on'>;
+export type RoutinePlanPatch = Partial<Pick<RoutinePlan, 'weekdays' | 'start_on' | 'end_on' | 'synced_to' | 'ended_at'>>;
 
 export interface StoredSession extends NewSession {
   id: string;
@@ -91,6 +114,10 @@ export interface Completion {
   comment: string | null;
   coach_seen_at: string | null;
   updated_at: string;
+  /** Cronómetro: inicio, fin y cada pausa (`to` null = en pausa ahora). */
+  started_at: string | null;
+  ended_at: string | null;
+  pauses: Array<{ from: string; to: string | null }>;
 }
 
 export interface Payment {
@@ -217,6 +244,15 @@ export interface TrainingRepository {
 
   listCompletions(filter: { studentId?: string; sessionIds?: string[] }): Promise<Completion[]>;
   saveCompletion(u: CompletionUpdate): Promise<Completion>;
+  /** Guarda el estado del cronómetro. El inicio se fija una sola vez (dos toques no crean dos inicios). */
+  saveTimer(u: { session_id: string; student_id: string; started_at: string; ended_at: string | null; pauses: Completion['pauses'] }): Promise<Completion>;
+
+  listRoutinePlans(filter: { studentId?: string; active?: boolean }): Promise<RoutinePlan[]>;
+  getRoutinePlan(id: string): Promise<RoutinePlan | undefined>;
+  createRoutinePlan(p: NewRoutinePlan): Promise<RoutinePlan>;
+  updateRoutinePlan(id: string, patch: RoutinePlanPatch): Promise<RoutinePlan | undefined>;
+  /** Una sesión asignada por fecha; si esa fecha ya tiene la suya, no se repite. Devuelve cuántas creó. */
+  createPlanSessions(plan: RoutinePlan, dates: string[]): Promise<number>;
   /** Sesiones terminadas por alumnos, más recientes primero. */
   listActivity(limit: number): Promise<Completion[]>;
   markActivitySeen(): Promise<void>;
@@ -290,6 +326,7 @@ export class InMemoryTrainingRepository implements TrainingRepository {
   private exercises = new Map<string, ExerciseMeta>();
   private exerciseHistory: ClassHistory[] = [];
   private completions = new Map<string, Completion>();
+  private plans = new Map<string, RoutinePlan>();
   private payments = new Map<string, Payment>();
   private charges = new Map<string, Charge>();
   private attendance = new Map<string, Attendance>();
@@ -346,6 +383,7 @@ export class InMemoryTrainingRepository implements TrainingRepository {
   async deleteStudent(id: string): Promise<boolean> {
     if (!this.students.delete(id)) return false;
     this.links.delete(id);
+    for (const [k, p] of this.plans) if (p.student_id === id) this.plans.delete(k);
     for (const [k, c] of this.completions) if (c.student_id === id) this.completions.delete(k);
     for (const [k, p] of this.payments) if (p.student_id === id) this.payments.delete(k);
     for (const [k, c] of this.charges) if (c.student_id === id) this.charges.delete(k);
@@ -375,7 +413,7 @@ export class InMemoryTrainingRepository implements TrainingRepository {
   }
   async createSessions(list: NewSession[]): Promise<StoredSession[]> {
     const now = new Date().toISOString();
-    const out = list.map((n) => ({ ...clone(n), auto_from: n.auto_from ?? null, id: randomUUID(), created_at: now }));
+    const out = list.map((n) => ({ ...clone(n), auto_from: n.auto_from ?? null, plan_id: n.plan_id ?? null, id: randomUUID(), created_at: now }));
     for (const s of out) this.sessions.set(s.id, s);
     return out.map((s) => clone(s));
   }
@@ -437,7 +475,7 @@ export class InMemoryTrainingRepository implements TrainingRepository {
     const now = new Date().toISOString();
     const prev = this.completions.get(k) ?? {
       session_id: u.session_id, student_id: u.student_id, checks: [], notes: {}, completed_at: null,
-      feeling: null, comment: null, coach_seen_at: null, updated_at: now,
+      feeling: null, comment: null, coach_seen_at: null, updated_at: now, started_at: null, ended_at: null, pauses: [],
     };
     const next: Completion = {
       ...prev,
@@ -451,6 +489,48 @@ export class InMemoryTrainingRepository implements TrainingRepository {
     };
     this.completions.set(k, next);
     return clone(next);
+  }
+  async saveTimer(u: { session_id: string; student_id: string; started_at: string; ended_at: string | null; pauses: Completion['pauses'] }): Promise<Completion> {
+    const k = `${u.session_id}:${u.student_id}`;
+    const now = new Date().toISOString();
+    const prev = this.completions.get(k) ?? {
+      session_id: u.session_id, student_id: u.student_id, checks: [], notes: {}, completed_at: null,
+      feeling: null, comment: null, coach_seen_at: null, updated_at: now, started_at: null, ended_at: null, pauses: [],
+    };
+    const next: Completion = { ...prev, started_at: prev.started_at ?? u.started_at, ended_at: u.ended_at, pauses: clone(u.pauses), updated_at: now };
+    this.completions.set(k, next);
+    return clone(next);
+  }
+
+  async listRoutinePlans(filter: { studentId?: string; active?: boolean }): Promise<RoutinePlan[]> {
+    return [...this.plans.values()]
+      .filter((p) => (!filter.studentId || p.student_id === filter.studentId) && (!filter.active || !p.ended_at))
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .map((p) => clone(p));
+  }
+  async getRoutinePlan(id: string): Promise<RoutinePlan | undefined> {
+    return clone(this.plans.get(id));
+  }
+  async createRoutinePlan(n: NewRoutinePlan): Promise<RoutinePlan> {
+    const now = new Date().toISOString();
+    const p: RoutinePlan = { ...clone(n), id: randomUUID(), synced_to: null, ended_at: null, created_at: now, updated_at: now };
+    this.plans.set(p.id, p);
+    return clone(p);
+  }
+  async updateRoutinePlan(id: string, patch: RoutinePlanPatch): Promise<RoutinePlan | undefined> {
+    const p = this.plans.get(id);
+    if (!p) return undefined;
+    Object.assign(p, clone(patch), { updated_at: new Date().toISOString() });
+    return clone(p);
+  }
+  async createPlanSessions(plan: RoutinePlan, dates: string[]): Promise<number> {
+    const taken = new Set([...this.sessions.values()].filter((s) => s.plan_id === plan.id).map((s) => s.date));
+    const fresh = [...new Set(dates)].filter((d) => !taken.has(d));
+    await this.createSessions(fresh.map((date) => ({
+      date, date_raw: null, date_note: null, title: plan.title, body: '', seq: 0, status: 'planned' as const,
+      routine: plan.routine, participant_ids: [plan.student_id], plan_id: plan.id,
+    })));
+    return fresh.length;
   }
   async listActivity(limit: number): Promise<Completion[]> {
     return [...this.completions.values()]
@@ -736,6 +816,14 @@ const toSession = (r: any): StoredSession => ({
   created_at: ts(r.created_at)!,
   participant_ids: (r.participant_ids ?? []) as string[],
   auto_from: r.auto_from ?? null,
+  plan_id: r.plan_id ?? null,
+});
+const PLAN_COLS = `id::text AS id, student_id::text AS student_id, title, routine, weekdays, to_char(start_on, 'YYYY-MM-DD') AS start_on,
+  to_char(end_on, 'YYYY-MM-DD') AS end_on, to_char(synced_to, 'YYYY-MM-DD') AS synced_to, ended_at, created_at, updated_at`;
+const toPlan = (r: any): RoutinePlan => ({
+  id: r.id, student_id: r.student_id, title: r.title ?? null, routine: r.routine, weekdays: (r.weekdays ?? []) as number[],
+  start_on: r.start_on, end_on: r.end_on ?? null, synced_to: r.synced_to ?? null, ended_at: ts(r.ended_at),
+  created_at: ts(r.created_at)!, updated_at: ts(r.updated_at)!,
 });
 
 const toCompletion = (r: any): Completion => ({
@@ -748,6 +836,9 @@ const toCompletion = (r: any): Completion => ({
   comment: r.comment ?? null,
   coach_seen_at: ts(r.coach_seen_at),
   updated_at: ts(r.updated_at)!,
+  started_at: ts(r.started_at),
+  ended_at: ts(r.ended_at),
+  pauses: (r.pauses ?? []) as Completion['pauses'],
 });
 
 const STUDENT_COLS = 'id, name, username, age, sex, goal, notes, schedule, process, billing, about, created_at';
@@ -766,12 +857,12 @@ const REPORT_COLS = `id::text AS id, student_id::text AS student_id, to_char(per
   to_char(period_end, 'YYYY-MM-DD') AS period_end, data, message, next_goal, published_at, seen_at`;
 const SESSION_SELECT = `
   SELECT s.id, to_char(s.session_date, 'YYYY-MM-DD') AS date, s.date_raw, s.date_note, s.title, s.body, s.seq,
-         s.status, s.routine, s.created_at, s.auto_from,
+         s.status, s.routine, s.created_at, s.auto_from, s.plan_id::text AS plan_id,
          COALESCE(array_agg(p.student_id::text) FILTER (WHERE p.student_id IS NOT NULL), '{}') AS participant_ids
     FROM training_sessions s
     LEFT JOIN training_session_participants p ON p.session_id = s.id`;
 const COMPLETION_COLS =
-  'session_id::text AS session_id, student_id::text AS student_id, checks, notes, completed_at, feeling, comment, coach_seen_at, updated_at';
+  'session_id::text AS session_id, student_id::text AS student_id, checks, notes, completed_at, feeling, comment, coach_seen_at, updated_at, started_at, ended_at, pauses';
 const json = (v: unknown): string | null => (v == null ? null : JSON.stringify(v));
 const numOrNull = (v: any): number | null => (v == null ? null : Number(v));
 
@@ -911,9 +1002,9 @@ export class PgTrainingRepository implements TrainingRepository {
       for (const n of list) {
         const id = randomUUID();
         await q(
-          `INSERT INTO training_sessions (id, session_date, date_raw, date_note, title, body, seq, status, routine, auto_from)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-          [id, n.date, n.date_raw, n.date_note, n.title, n.body, n.seq, n.status, json(n.routine), n.auto_from ?? null],
+          `INSERT INTO training_sessions (id, session_date, date_raw, date_note, title, body, seq, status, routine, auto_from, plan_id)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+          [id, n.date, n.date_raw, n.date_note, n.title, n.body, n.seq, n.status, json(n.routine), n.auto_from ?? null, n.plan_id ?? null],
         );
         for (const sid of n.participant_ids) {
           await q('INSERT INTO training_session_participants (session_id, student_id) VALUES ($1,$2)', [id, sid]);
@@ -928,7 +1019,7 @@ export class PgTrainingRepository implements TrainingRepository {
   async updateSession(id: string, patch: Partial<NewSession>): Promise<StoredSession | undefined> {
     const map: Record<string, string> = {
       date: 'session_date', date_raw: 'date_raw', date_note: 'date_note', title: 'title', body: 'body', seq: 'seq',
-      status: 'status', routine: 'routine', auto_from: 'auto_from',
+      status: 'status', routine: 'routine', auto_from: 'auto_from', plan_id: 'plan_id',
     };
     const keys = Object.keys(map).filter((k) => k in patch) as Array<keyof NewSession>;
     const value = (k: keyof NewSession) => (k === 'routine' ? json(patch.routine) : patch[k] ?? null);
@@ -1045,6 +1136,80 @@ export class PgTrainingRepository implements TrainingRepository {
       ],
     );
     return toCompletion(r.rows[0]);
+  }
+  async saveTimer(u: { session_id: string; student_id: string; started_at: string; ended_at: string | null; pauses: Completion['pauses'] }): Promise<Completion> {
+    const r = await this.pool.query(
+      `INSERT INTO training_completions (session_id, student_id, started_at, ended_at, pauses, updated_at)
+       VALUES ($1, $2, $3, $4, $5::jsonb, now())
+       ON CONFLICT (session_id, student_id) DO UPDATE SET
+         started_at = COALESCE(training_completions.started_at, $3),
+         ended_at   = $4,
+         pauses     = $5::jsonb,
+         updated_at = now()
+       RETURNING ${COMPLETION_COLS}`,
+      [u.session_id, u.student_id, u.started_at, u.ended_at, JSON.stringify(u.pauses)],
+    );
+    return toCompletion(r.rows[0]);
+  }
+
+  async listRoutinePlans(filter: { studentId?: string; active?: boolean }): Promise<RoutinePlan[]> {
+    const cond: string[] = [];
+    const params: unknown[] = [];
+    if (filter.studentId) { params.push(filter.studentId); cond.push(`student_id = $${params.length}`); }
+    if (filter.active) cond.push('ended_at IS NULL');
+    const r = await this.pool.query(
+      `SELECT ${PLAN_COLS} FROM training_routine_plans ${cond.length ? `WHERE ${cond.join(' AND ')}` : ''} ORDER BY created_at`,
+      params as any[],
+    );
+    return r.rows.map(toPlan);
+  }
+  async getRoutinePlan(id: string): Promise<RoutinePlan | undefined> {
+    const r = await this.pool.query(`SELECT ${PLAN_COLS} FROM training_routine_plans WHERE id = $1`, [id]);
+    return r.rows[0] ? toPlan(r.rows[0]) : undefined;
+  }
+  async createRoutinePlan(n: NewRoutinePlan): Promise<RoutinePlan> {
+    const r = await this.pool.query(
+      `INSERT INTO training_routine_plans (id, student_id, title, routine, weekdays, start_on, end_on)
+       VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7) RETURNING ${PLAN_COLS}`,
+      [randomUUID(), n.student_id, n.title, JSON.stringify(n.routine), JSON.stringify(n.weekdays), n.start_on, n.end_on],
+    );
+    return toPlan(r.rows[0]);
+  }
+  async updateRoutinePlan(id: string, patch: RoutinePlanPatch): Promise<RoutinePlan | undefined> {
+    const cols: Array<[keyof RoutinePlanPatch, string]> = [
+      ['weekdays', 'weekdays = $N::jsonb'], ['start_on', 'start_on = $N'], ['end_on', 'end_on = $N'], ['synced_to', 'synced_to = $N'], ['ended_at', 'ended_at = $N'],
+    ];
+    const sets: string[] = [];
+    const params: unknown[] = [id];
+    for (const [k, sql] of cols) {
+      if (!(k in patch)) continue;
+      params.push(k === 'weekdays' ? JSON.stringify(patch.weekdays) : patch[k] ?? null);
+      sets.push(sql.replace('$N', `$${params.length}`));
+    }
+    const r = await this.pool.query(
+      `UPDATE training_routine_plans SET ${[...sets, 'updated_at = now()'].join(', ')} WHERE id = $1 RETURNING ${PLAN_COLS}`,
+      params as any[],
+    );
+    return r.rows[0] ? toPlan(r.rows[0]) : undefined;
+  }
+  async createPlanSessions(plan: RoutinePlan, dates: string[]): Promise<number> {
+    return this.tx(async (q) => {
+      let n = 0;
+      for (const date of [...new Set(dates)]) {
+        const id = randomUUID();
+        // El índice único (programación + fecha) hace que dos pedidos a la vez no dupliquen la sesión.
+        const r = await q(
+          `INSERT INTO training_sessions (id, session_date, title, body, seq, status, routine, plan_id)
+           VALUES ($1,$2,$3,'',0,'planned',$4::jsonb,$5)
+           ON CONFLICT (plan_id, session_date) WHERE plan_id IS NOT NULL DO NOTHING RETURNING id`,
+          [id, date, plan.title, JSON.stringify(plan.routine), plan.id],
+        );
+        if (!r.rows.length) continue;
+        await q('INSERT INTO training_session_participants (session_id, student_id) VALUES ($1,$2)', [id, plan.student_id]);
+        n++;
+      }
+      return n;
+    });
   }
   async listActivity(limit: number): Promise<Completion[]> {
     const r = await this.pool.query(

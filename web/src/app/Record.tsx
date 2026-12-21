@@ -3,6 +3,7 @@ import { ApiError } from '../api';
 import {
   checkableItems, coachApi, emptyResponse, emptySet, ExecSet, Execution, ExecutionDraft, firstName, LOAD_CONFIGS, LoadConfig,
   RecordData, ResponseDraft, RoutineItem, Session, shortDate, SRPE_LABEL, studentApi, Tracking, TRACKINGS, timeAgo,
+  minText, timerMinutes,
 } from './data';
 import { Icon, Sheet, Skeleton } from './ui';
 
@@ -468,6 +469,10 @@ export function RecordSheet({ session, studentId, studentName, mode, onClose, on
     }).catch((e: Error) => setErr(e.message));
   }, [session.id, studentId, mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Sesión hecha con el reloj: el tiempo guardado va arriba del registro.
+  const own = only ? undefined : session.completions.find((c) => c.student_id === studentId && c.completed_at && c.started_at && c.ended_at);
+  const clock = (iso: string) => new Date(iso).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false });
+  const timed = own ? { m: timerMinutes(own, Date.parse(own.ended_at!)), from: clock(own.started_at!), to: clock(own.ended_at!) } : null;
   const existing = new Map((data?.executions ?? []).map((e) => [e.item_id, e]));
   const editingOld = (data?.executions.length ?? 0) > 0 || Boolean(data?.response);
   const save = async () => {
@@ -492,6 +497,12 @@ export function RecordSheet({ session, studentId, studentName, mode, onClose, on
           ? 'No hace falta completar esto: la carga ya se toma de lo indicado. Tocá sólo el ejercicio que salió distinto: cambiá los números, sacá una serie o marcá que no se hizo.'
           : 'Cada ejercicio ya viene con lo indicado. Tocá sólo los que hiciste distinto: cambiá los números, sacá una serie con la ✕ o marcá «No lo hice».'}
       </p>
+      {timed && (
+        <p className="rec-time">
+          <b>{minText(Math.max(1, timed.m.active))} sin pausas</b>
+          <span>De {timed.from} a {timed.to}{timed.m.pauses > 0 ? ` · ${minText(timed.m.pauses)} de pausa` : ''}</span>
+        </p>
+      )}
       {!data && !err ? <Skeleton /> : (
         <>
           <div className="xrecs">

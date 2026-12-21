@@ -19,7 +19,10 @@ import { ProcessSchema } from '../training/process';
 import { buildProgress, ExerciseInfo, exerciseKey, itemKey } from '../training/progress';
 import { exerciseGroups, itemText, Routine, routineFromParsed, RoutineItem, RoutineSchema } from '../training/routine';
 import { localNow, nextSessions, ScheduleSchema } from '../training/schedule';
-import { Charge, Completion, NewSession, StoredSession, Student, TrainingRepository } from '../training/repository';
+import { Charge, Completion, NewSession, RoutinePlan, StoredSession, Student, TrainingRepository } from '../training/repository';
+import { endPlan, PLAN_AHEAD_DAYS, addDaysIso, reschedulePlan, syncPlans } from '../training/routineplan';
+import { applyTimer, clampEnd, timerMinutes, timerState } from '../training/timer';
+import { buildTimeStats } from '../training/timestats';
 import { AttendanceInput, BillingSchema } from '../training/billing';
 import {
   ChargeInput, chargeLabel, ChargeUpdate, existingPeriod, PaymentInput, periodKey, ResolveInput, reviewLegacy, ReviewStudent,
@@ -135,7 +138,21 @@ const ProgressInput = z.object({
 const CompleteInput = ProgressInput.extend({
   feeling: z.number().int().min(1).max(5).nullable().optional(),
   comment: z.string().trim().max(1000).nullable().optional(),
+  /** Con cronómetro: la hora de fin (corregida por el alumno si se olvidó de frenarlo) y el esfuerzo, opcional. */
+  ended_at: z.string().datetime().optional(),
+  srpe: z.number().int().min(0).max(10).nullable().optional(),
 });
+const TimerInput = z.object({ action: z.enum(['start', 'pause', 'resume', 'stop', 'reopen']) });
+const Weekdays = z.array(z.number().int().min(0).max(6)).min(1, 'Elegí al menos un día.').max(7).transform((d) => [...new Set(d)].sort((a, b) => a - b));
+const PlanInput = z.object({
+  student_ids: z.array(z.string().uuid()).min(1),
+  title: z.string().trim().max(200).nullable().optional(),
+  routine: RoutineSchema,
+  weekdays: Weekdays,
+  start_on: DATE,
+  end_on: DATE.nullable().optional(),
+}).refine((p) => !p.end_on || p.end_on >= p.start_on, 'La fecha de fin no puede ser anterior al inicio.');
+const PlanPatchInput = z.object({ weekdays: Weekdays.optional(), start_on: DATE.optional(), end_on: DATE.nullable().optional() });
 
 function slugUsername(name: string): string {
   return fold(firstName(name)).replace(/[^a-z0-9]/g, '').slice(0, 20) || 'alumno';
@@ -222,7 +239,42 @@ async function sessionViews(repo: TrainingRepository, list: StoredSession[], onl
   }));
 }
 
+/** Programaciones vigentes de un alumno, con la rutina lista para mostrar. */
+async function planViews(repo: TrainingRepository, studentId: string) {
+  const info = await exerciseInfo(repo);
+  return (await repo.listRoutinePlans({ studentId, active: true })).map((p) => ({ ...p, routine: withCapacities(p.routine, info) }));
+}
+
+/** Tiempos de entrenamiento de un alumno (semana, mes, promedio, previsto, horarios e historial). */
+async function timeStatsFor(repo: TrainingRepository, student: Student) {
+  const [sessions, completions, responses, attendance] = await Promise.all([
+    repo.listSessions(student.id), repo.listCompletions({ studentId: student.id }), repo.listResponses({ studentId: student.id }), repo.listAttendance(student.id),
+  ]);
+  const all = new Map((await repo.listStudents()).map((x) => [x.id, x]));
+  const own = new Map(completions.map((c) => [c.session_id, c]));
+  const resp = new Map(responses.map((r) => [r.session_id, r]));
+  const away = new Set(attendance.filter((a) => a.mark === 'a' || a.mark === 'e').map((a) => a.day));
+  const mine = firstName(student.name);
+  return buildTimeStats(sessions.map((s) => {
+    const c = own.get(s.id);
+    const r = resp.get(s.id);
+    const routine = routineOf(s, all);
+    const finished = Boolean(c?.completed_at);
+    const total = routine.blocks.filter((b) => b.kind !== 'notes').flatMap((b) => b.groups.flatMap((g) => g.items))
+      .filter((it) => !it.who || fold(it.who) === fold(mine)).length;
+    return {
+      id: s.id, date: s.date, title: s.title,
+      done: r?.status !== 'anulada' && (finished || (s.status === 'done' && !away.has(s.date))),
+      minutes: r?.duration_min ?? null, est_min: routine.est_min ?? null,
+      // El reloj sólo vale si la sesión se guardó: un entrenamiento en curso es un borrador.
+      started_at: finished ? c!.started_at : null, ended_at: finished ? c!.ended_at : null, pauses: c?.pauses ?? [],
+      checks: finished ? c!.checks.length : null, total: finished ? total : null,
+    };
+  }), localNow().date, (iso) => localNow(new Date(iso)).time);
+}
+
 async function studentProfile(repo: TrainingRepository, student: Student, onlyOwnCompletions: boolean, skip?: Set<string>) {
+  await syncPlans(repo, localNow().date, student.id);
   const sessions = await sessionViews(repo, await repo.listSessions(student.id), onlyOwnCompletions ? student.id : undefined);
   // El progreso cuenta lo realizado: sesiones hechas o asignadas que el alumno terminó.
   const done = sessions.filter((s) => !skip?.has(s.id) && (s.status === 'done' || s.completions.some((c) => c.student_id === student.id && c.completed_at)));
@@ -503,6 +555,7 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
   router.use(authMiddleware);
 
   router.get('/students', handle(async (_req, res) => {
+    await syncPlans(repo, localNow().date);
     const [students, sessions, completions] = await Promise.all([
       repo.listStudents(), repo.listSessions(), repo.listCompletions({}),
     ]);
@@ -557,7 +610,45 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
       return;
     }
     const profile = await studentProfile(repo, student, false);
-    res.json({ ...profile, assessment_ids: await repo.listAssessmentLinks(student.id) });
+    res.json({ ...profile, assessment_ids: await repo.listAssessmentLinks(student.id), plans: await planViews(repo, student.id) });
+  }));
+
+  router.get('/students/:id/time', handle(async (req, res) => {
+    const student = await repo.getStudent(req.params.id!);
+    if (!student) { fail(res, 404, 'NOT_FOUND', 'Alumno inexistente.'); return; }
+    res.json(await timeStatsFor(repo, student));
+  }));
+
+  // ── asignación semanal de rutinas ──
+  /** Asignar una rutina para ciertos días de la semana: una programación por alumno. */
+  router.post('/plans', handle(async (req, res) => {
+    const input = PlanInput.parse(req.body);
+    const found = await Promise.all(input.student_ids.map((id) => repo.getStudent(id)));
+    if (found.some((s) => !s)) { fail(res, 400, 'INVALID_INPUT', 'Hay alumnos inexistentes.'); return; }
+    const plans: RoutinePlan[] = [];
+    for (const id of [...new Set(input.student_ids)]) {
+      plans.push(await repo.createRoutinePlan({
+        student_id: id, title: input.title ?? null, routine: input.routine as Routine, weekdays: input.weekdays,
+        start_on: input.start_on, end_on: input.end_on ?? null,
+      }));
+    }
+    await syncPlans(repo, localNow().date);
+    res.status(201).json({ plans });
+  }));
+  router.patch('/plans/:id', handle(async (req, res) => {
+    const patch = PlanPatchInput.parse(req.body);
+    const plan = await repo.getRoutinePlan(req.params.id!);
+    if (!plan || plan.ended_at) { fail(res, 404, 'NOT_FOUND', 'Esa programación ya no existe.'); return; }
+    const start = patch.start_on ?? plan.start_on;
+    const end = patch.end_on === undefined ? plan.end_on : patch.end_on;
+    if (end && end < start) { fail(res, 400, 'INVALID_INPUT', 'La fecha de fin no puede ser anterior al inicio.'); return; }
+    res.json({ plan: await reschedulePlan(repo, plan, patch, localNow().date) });
+  }));
+  /** Baja: deja de repetirse. El historial queda como está. */
+  router.post('/plans/:id/end', handle(async (req, res) => {
+    const plan = await repo.getRoutinePlan(req.params.id!);
+    if (!plan) { fail(res, 404, 'NOT_FOUND', 'Esa programación ya no existe.'); return; }
+    res.json({ plan: plan.ended_at ? plan : await endPlan(repo, plan, localNow().date) });
   }));
 
   router.patch('/students/:id', handle(async (req, res) => {
@@ -831,7 +922,11 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
     const { change_category, change_reason, ...rest } = patch;
     // Si el coach corrige la fecha, la nota de "fecha fuera de orden" ya no aplica.
     // La editó el profe: deja de ser la sesión que se guardó sola (ya no se deshace al sacar el presente).
-    const update = { ...rest, routine: rest.routine as Routine | undefined, ...(rest.date ? { date_note: null } : {}), auto_from: null };
+    const update = {
+      ...rest, routine: rest.routine as Routine | undefined, ...(rest.date ? { date_note: null } : {}), auto_from: null,
+      // Si el profe la mueve de fecha, deja de ser «la de ese día» de la programación semanal.
+      ...(rest.date && rest.date !== prevSession.date && prevSession.plan_id ? { plan_id: null } : {}),
+    };
     if (update.routine === undefined) delete update.routine;
     const session = await repo.updateSession(req.params.id!, update);
     if (!session) {
@@ -916,6 +1011,7 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
   // ── finanzas y asistencia ──
   /** Todo lo que necesita el panel de pagos y asistencia, en una sola llamada. */
   router.get('/finance', handle(async (_req, res) => {
+    await syncPlans(repo, localNow().date);
     const [students, sessions, completions, payments, attendance, reports, charges] = await Promise.all([
       repo.listStudents(), repo.listSessions(), repo.listCompletions({}), repo.listPayments(), repo.listAttendance(), repo.listReports(),
       repo.listCharges(),
@@ -1123,6 +1219,7 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
   router.put('/attendance', handle(async (req, res) => {
     const a = AttendanceInput.parse(req.body);
     await repo.setAttendance(a.student_ids, a.day, a.mark);
+    for (const sid of a.student_ids) await syncPlans(repo, localNow().date, sid);
     // Presente: si ese día no tiene sesión cargada, se guarda sola (y se deshace si se saca el presente).
     const sessions = await syncAutoSessions(repo, a.student_ids, a.day, a.mark, localNow().date);
     res.json({ ok: true, sessions });
@@ -1397,10 +1494,23 @@ export function createStudentRouter(repo: TrainingRepository): Router {
       ...responses.filter((r) => r.srpe != null || r.duration_min != null || r.note || r.fatigue != null || r.soreness != null || r.pain != null || r.recovery != null).map((r) => r.session_id),
     ]);
     // Su WhatsApp sí lo ve (lo puede editar); el resto de los honorarios, no. La modalidad sólo dice cómo es la clase.
+    const today = localNow().date;
     res.json({
       ...profile, reports: await repo.listReports(student.id), phone: student.billing?.telefono ?? null,
       modality: student.billing?.modalidad ?? null, recorded_ids: [...recorded], void_ids: [...voided],
+      // Calendario: las programaciones vigentes (para las fechas que todavía no tienen su sesión generada).
+      plans: await planViews(repo, student.id), plans_through: addDaysIso(today, PLAN_AHEAD_DAYS),
+      // Minutos sin pausas guardados por sesión, y la hora del servidor para que el reloj no dependa del celular.
+      minutes: Object.fromEntries(responses.filter((r) => r.duration_min != null).map((r) => [r.session_id, r.duration_min])),
+      now: new Date().toISOString(),
     });
+  }));
+
+  /** Tiempos de entrenamiento: totales, promedio, previsto, frecuencia, horarios e historial. */
+  router.get('/time', handle(async (_req, res) => {
+    const student = await me(res);
+    if (!student) return;
+    res.json(await timeStatsFor(repo, student));
   }));
 
   /** Avances: las marcas del alumno y la mejora que se destaca. Sale de lo mismo que Carga. */
@@ -1480,14 +1590,58 @@ export function createStudentRouter(repo: TrainingRepository): Router {
     res.json({ completion: c });
   }));
 
-  /** Terminar la sesión (y, en una segunda llamada, cómo se sintió). */
-  router.post('/sessions/:id/complete', handle(async (req, res) => {
-    const input = CompleteInput.parse(req.body ?? {});
+  /**
+   * Cronómetro: comenzar, pausar, reanudar, finalizar (provisional) o volver a la rutina.
+   * Repetir una acción no cambia nada: dos toques en «Comenzar» son un solo inicio.
+   */
+  router.post('/sessions/:id/timer', handle(async (req, res) => {
+    const { action } = TimerInput.parse(req.body);
     if (!(await ownSession(req, res))) return;
-    const c = await repo.saveCompletion({
-      session_id: req.params.id!, student_id: res.locals.studentId as string, complete: true, ...input,
-    });
-    res.json({ completion: c });
+    const sid = res.locals.studentId as string;
+    const prev = (await repo.listCompletions({ sessionIds: [req.params.id!], studentId: sid }))[0];
+    const now = new Date().toISOString();
+    if (prev?.completed_at) { res.json({ completion: prev, now }); return; }
+    const before = { started_at: prev?.started_at ?? null, ended_at: prev?.ended_at ?? null, pauses: prev?.pauses ?? [] };
+    const next = applyTimer(before, action, now);
+    if (!next.started_at) { fail(res, 409, 'NOT_STARTED', 'Ese entrenamiento todavía no empezó.'); return; }
+    const completion = next === before ? prev! : await repo.saveTimer({ session_id: req.params.id!, student_id: sid, started_at: next.started_at, ended_at: next.ended_at, pauses: next.pauses });
+    res.json({ completion, now });
+  }));
+
+  /**
+   * Guardar el entrenamiento. Es un solo registro por sesión: repetir el pedido (por ejemplo,
+   * al reintentar sin conexión) no crea otro. Con cronómetro, el tiempo sin pausas queda como
+   * la duración de la sesión; la hora de fin se puede corregir si se olvidó de frenar el reloj.
+   */
+  router.post('/sessions/:id/complete', handle(async (req, res) => {
+    const { ended_at, srpe, ...input } = CompleteInput.parse(req.body ?? {});
+    const session = await ownSession(req, res);
+    if (!session) return;
+    const sid = res.locals.studentId as string;
+    const prev = (await repo.listCompletions({ sessionIds: [session.id], studentId: sid }))[0];
+    let minutes: number | null = null;
+    if (prev?.started_at) {
+      const now = new Date().toISOString();
+      const t = { started_at: prev.started_at, ended_at: prev.ended_at, pauses: prev.pauses };
+      const end = clampEnd(t, ended_at ?? prev.ended_at ?? now, now);
+      const saved = await repo.saveTimer({ session_id: session.id, student_id: sid, started_at: prev.started_at, ended_at: end, pauses: prev.pauses });
+      minutes = Math.min(600, Math.max(1, timerMinutes({ started_at: saved.started_at, ended_at: saved.ended_at, pauses: saved.pauses }, end).active));
+    }
+    const c = await repo.saveCompletion({ session_id: session.id, student_id: sid, complete: true, ...input });
+    if (minutes != null || srpe != null) {
+      const student = await me(res);
+      if (!student) return;
+      const last = (await repo.listResponses({ sessionId: session.id, studentId: sid }))[0];
+      await saveRecord(repo, session, student, {
+        executions: [],
+        response: {
+          srpe: srpe ?? last?.srpe ?? null, duration_min: minutes ?? last?.duration_min ?? null, status: last?.status ?? null,
+          fatigue: last?.fatigue ?? null, soreness: last?.soreness ?? null, pain: last?.pain ?? null, pain_area: last?.pain_area ?? null,
+          recovery: last?.recovery ?? null, note: last?.note ?? null,
+        },
+      } as z.infer<typeof RecordInput>, 'client');
+    }
+    res.json({ completion: c, minutes, state: timerState({ started_at: c.started_at, ended_at: c.ended_at, pauses: c.pauses }) });
   }));
 
   /** Lo realizado en una sesión propia: series, esfuerzo y respuesta. */

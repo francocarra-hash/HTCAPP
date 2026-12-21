@@ -5,6 +5,7 @@
  * Tono (PRD §11): «Registrar práctica», «Ajustar hábito», «Sin registro», «Integrado».
  * Nunca «fallaste» ni rachas: un día sin dato no es un incumplimiento.
  */
+import { DAY2, DAY_LONG_MON, dayNames, perWeek } from '../data';
 import { ReactNode, useState } from 'react';
 import { ApiError } from '../../api';
 import { cap, longDate } from '../data';
@@ -162,8 +163,10 @@ export const shapeValues = (d: Shape, target: string): { target: number | null; 
 });
 
 /** Cómo se registra, la meta, el calendario, la señal y la versión mínima. Lo comparten un hábito y una práctica colectiva. */
-export function HabitShape({ d, set, target, setTarget, lockKind }: {
+export function HabitShape({ d, set, target, setTarget, lockKind, coach }: {
   d: Shape; set: (p: Partial<Shape>) => void; target: string; setTarget: (v: string) => void; lockKind?: boolean;
+  /** Lo arma el profe (propuesta o práctica colectiva): cambia la pregunta de los días. */
+  coach?: boolean;
 }) {
   const weeklyFreq = d.kind === 'frequency' && d.schedule === 'weekly';
   const toggleDay = (i: number) => set({ days: d.days.includes(i) ? d.days.filter((x) => x !== i) : [...d.days, i].sort() });
@@ -191,20 +194,29 @@ export function HabitShape({ d, set, target, setTarget, lockKind }: {
     )}
 
     <div className="field full">
-      <span className="lab">Calendario</span>
-      <Seg small options={[['days', 'Días fijos'], ['weekly', 'Flexible en la semana']] as Array<[ScheduleKind, string]>} value={d.schedule} onChange={(schedule) => set({ schedule })} />
+      <span className="lab">{coach ? '¿Cuándo lo va a hacer?' : '¿Cuándo querés hacerlo?'}</span>
+      <Seg small options={[['days', 'Días fijos'], ['weekly', 'Meta semanal']] as Array<[ScheduleKind, string]>} value={d.schedule} onChange={(schedule) => set({ schedule })} />
       {d.schedule === 'days' ? (
-        <div className="daypick" role="group" aria-label="Días de la semana">
-          {DAY_LETTER.map((l, i) => <button key={i} aria-pressed={d.days.includes(i)} aria-label={DAY_SHORT[i]} onClick={() => toggleDay(i)}>{l}</button>)}
-        </div>
+        <>
+          <div className="daychips" role="group" aria-label="Días de la semana">
+            {DAY2.map((l, i) => <button key={i} type="button" aria-pressed={d.days.includes(i)} aria-label={DAY_LONG_MON[i]} onClick={() => toggleDay(i)}>{l}</button>)}
+          </div>
+          <small className={d.days.length ? 'daysum' : undefined}>
+            {d.days.length ? <><b>{perWeek(d.days.length)}</b>{d.days.length < 7 ? ` · ${dayNames(d.days)}` : ''}</> : 'Elegí al menos un día.'}
+          </small>
+          {d.days.length < 7 && <button type="button" className="linkbtn" onClick={() => set({ days: [0, 1, 2, 3, 4, 5, 6] })}>Todos los días</button>}
+        </>
       ) : weeklyFreq ? (
         <small>Sumás cada vez que lo hacés; la meta es el total de la semana.</small>
       ) : (
-        <div className="stepper">
-          <button aria-label="Un día menos" disabled={(d.quota ?? 3) <= 1} onClick={() => set({ quota: Math.max(1, (d.quota ?? 3) - 1) })}>−</button>
-          <b>{plural(d.quota ?? 3, 'día', 'días')} por semana</b>
-          <button aria-label="Un día más" disabled={(d.quota ?? 3) >= 7} onClick={() => set({ quota: Math.min(7, (d.quota ?? 3) + 1) })}>+</button>
-        </div>
+        <>
+          <div className="stepper">
+            <button aria-label="Un día menos" disabled={(d.quota ?? 3) <= 1} onClick={() => set({ quota: Math.max(1, (d.quota ?? 3) - 1) })}>−</button>
+            <b>{plural(d.quota ?? 3, 'día', 'días')} por semana</b>
+            <button aria-label="Un día más" disabled={(d.quota ?? 3) >= 7} onClick={() => set({ quota: Math.min(7, (d.quota ?? 3) + 1) })}>+</button>
+          </div>
+          <small>Los días los elegís sobre la marcha: cada día registrado suma una vez y los días libres no cuentan como faltas.</small>
+        </>
       )}
     </div>
 
@@ -269,7 +281,7 @@ export function HabitEditor({ title, initial, dimensions, mode, submit, onSave, 
           <input id="wh-purpose" value={d.purpose ?? ''} maxLength={300} placeholder="¿Para qué lo querés? Ej.: moverme más en el día" onChange={(e) => set({ purpose: txt(e.target.value) })} />
         </div>
 
-        <HabitShape d={d} set={set} target={target} setTarget={setTarget} lockKind={lockKind} />
+        <HabitShape d={d} set={set} target={target} setTarget={setTarget} lockKind={lockKind} coach={mode !== 'student'} />
 
         {mode !== 'template' && (more ? (
           <>

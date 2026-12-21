@@ -1,0 +1,138 @@
+/*
+ * Calendario de Hoy (rutinas y hábitos por fecha), cronómetro del entrenamiento,
+ * resumen al finalizar, días de la semana para asignar y tiempos de entrenamiento.
+ * Mismos tokens que el resto; todo bajo .bt, en @layer components.
+ */
+@layer components {
+  /* ── calendario ── */
+  .bt .hy-cal { display: grid; gap: 8px; --cal-r: var(--cap-fuerza); --cal-h: var(--good-fill); }
+  .bt .hy-cal-h { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 38px; }
+  .bt .hy-cal-h b { font-family: var(--f-display); font-stretch: 112%; font-weight: 620; font-size: 17px; }
+  .bt .hy-cal-h div { display: flex; gap: 6px; align-items: center; }
+  .bt .hy-cal-h button { min-width: 38px; height: 38px; border-radius: 10px; border: 1px solid var(--line); background: var(--raised); color: var(--ink-2); font-size: 19px; line-height: 1; display: grid; place-items: center; }
+  .bt .hy-cal-h .hy-cal-now { font-size: 13px; font-weight: 600; padding: 0 12px; }
+  .bt .hy-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+  .bt .hy-week button { display: grid; justify-items: center; align-content: start; gap: 4px; min-height: 70px; padding: 7px 0 6px; border: 0; border-radius: 12px; background: var(--surface); font-size: 11.5px; font-weight: 500; color: var(--muted); transition: background-color var(--t1), box-shadow var(--t1); }
+  .bt .hy-week i { font-style: normal; font-family: var(--f-data); font-size: 15.5px; font-weight: 650; line-height: 1.25; color: var(--ink); }
+  .bt .hy-week .today { box-shadow: inset 0 0 0 1.5px var(--ink); }
+  .bt .hy-week .sel { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .bt .hy-week .today.sel { background: var(--ink); box-shadow: none; color: color-mix(in srgb, var(--bg) 72%, transparent); --cal-r: color-mix(in srgb, var(--cap-fuerza) 55%, var(--bg)); --cal-h: color-mix(in srgb, var(--good-fill) 45%, var(--bg)); }
+  .bt .hy-week .today.sel i { color: var(--bg); }
+  .bt .hy-marks { display: flex; gap: 4px; height: 10px; align-items: center; justify-content: center; }
+  .bt .hy-marks u, .bt .hy-legend u { width: 7px; height: 7px; display: inline-grid; place-items: center; text-decoration: none; flex: none; }
+  .bt .hy-cal u.r { background: var(--cal-r); border-radius: 2px; }
+  .bt .hy-cal u.h { background: var(--cal-h); border-radius: 50%; }
+  .bt .hy-cal u.ok { background: none; width: 11px; height: 11px; color: var(--muted); }
+  .bt .hy-cal u.r.ok { color: var(--cal-r); }
+  .bt .hy-cal u.h.ok { color: var(--cal-h); }
+  .bt .hy-cal u svg { width: 11px; height: 11px; display: block; }
+  .bt .hy-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); padding: 0 2px; }
+  .bt .hy-legend span { display: inline-flex; gap: 6px; align-items: center; }
+
+  /* una fecha: sus rutinas y hábitos */
+  .bt .hy-day { display: grid; gap: 8px; }
+  .bt .hy-day-k { font-family: var(--f-data); font-size: 11.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--good); padding: 4px 2px 0; }
+  .bt .hy-drow { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 64px; padding: 10px 14px; background: var(--surface); border-radius: 14px; }
+  .bt .hy-drow > div { display: grid; gap: 2px; min-width: 0; }
+  .bt .hy-drow small { font-family: var(--f-data); font-size: 10.5px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
+  .bt .hy-drow b { font-size: 15.5px; font-weight: 650; line-height: 1.25; overflow-wrap: anywhere; }
+  .bt .hy-drow span { font-size: 13px; color: var(--muted); }
+  .bt .hy-drow button { flex: none; min-height: 44px; padding: 0 2px; border: 0; background: none; color: var(--good); font-weight: 650; font-size: 14px; }
+  .bt .hy-drow button.on { color: var(--muted); }
+  .bt .hy-drow button[disabled] { opacity: .6; }
+  .bt .hy-drow em { flex: none; font-style: normal; font-size: 13px; color: var(--muted); }
+  .bt .hy-day-empty { margin: 0; padding: 18px 16px; background: var(--surface); border-radius: 14px; color: var(--muted); font-size: 14.5px; }
+
+  /* ── Hoy: comenzar, en curso y después de guardar ── */
+  .bt .hy-go[disabled] { opacity: .7; }
+  .bt .hy-2nd { width: 100%; min-height: 44px; margin-top: 2px; border: 0; background: none; color: var(--nav-on); font-weight: 600; font-size: 15px; }
+  .bt .hy-clock { margin: 12px 0 2px; font-family: var(--f-data); font-size: 42px; font-weight: 650; line-height: 1; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+  .bt .hy-main.done { background: var(--surface); color: var(--ink); }
+  .bt .hy-main.done .hy-k { color: var(--good); }
+  .bt .hy-main.done .hy-meta { color: var(--muted); }
+  .bt .hy-link { justify-self: start; min-height: 44px; margin-top: 6px; padding: 0; border: 0; background: none; color: var(--good); font-weight: 650; font-size: 15px; }
+  .bt .hy-hab > span { display: grid; gap: 1px; min-width: 0; }
+  .bt .hy-hab small { font-size: 12.5px; color: var(--muted); font-weight: 500; }
+  .bt .hy-hab small.met { color: var(--good); font-weight: 600; }
+  .bt .hy-time .hy-h { cursor: default; }
+  .bt .hy-trow { display: flex; justify-content: space-between; gap: 12px; padding: 11px 0; border-top: 1px solid var(--line); font-size: 15px; color: var(--ink-2); }
+  .bt .hy-trow b { font-family: var(--f-data); font-weight: 650; color: var(--ink); }
+
+  /* ── cronómetro en el encabezado de la rutina ── */
+  .bt .tm { display: grid; gap: 6px; margin-top: 10px; }
+  .bt .tm-row { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
+  .bt .tm-row > div { display: grid; gap: 3px; min-width: 0; }
+  .bt .tm-k { font-family: var(--f-data); font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--good); }
+  .bt .tm-clock { font-family: var(--f-data); font-size: 36px; font-weight: 650; line-height: 1; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+  .bt .tm.paused .tm-k, .bt .tm.paused .tm-clock { color: var(--muted); }
+  .bt .tm-btn { flex: none; min-width: 112px; min-height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-weight: 650; font-size: 15px; }
+  .bt .tm.paused .tm-btn { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .bt .tm-btn[disabled] { opacity: .6; }
+  .bt .tm-n { font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
+  .bt .tm .pbar { margin-top: 2px; }
+  .bt .tm.compact { gap: 4px; margin-top: 4px; }
+  .bt .tm.compact .tm-row { align-items: center; }
+  .bt .tm.compact .tm-row > div { display: flex; flex-direction: row-reverse; justify-content: flex-end; align-items: baseline; gap: 8px; }
+  .bt .tm.compact .tm-clock { font-size: 22px; }
+  .bt .tm.compact .tm-btn { min-width: 100px; min-height: 38px; font-size: 14px; }
+  .bt .tm.compact .tm-n { display: none; }
+
+  .bt .rec-time { display: grid; gap: 2px; margin: 12px 0 0; padding: 12px 14px; border-radius: 12px; background: var(--accent-soft); }
+  .bt .rec-time b { font-family: var(--f-data); font-size: 17px; font-weight: 650; }
+  .bt .rec-time span { font-size: 13.5px; color: var(--ink-2); }
+
+  /* vista previa y resumen */
+  .bt .tm-pre { display: grid; gap: 8px; margin: 4px 0 12px; }
+  .bt .tm-pre p { margin: 0; font-size: 13.5px; line-height: 1.4; color: var(--muted); text-align: center; }
+  .bt .sum { display: grid; gap: 12px; margin-top: 8px; }
+  .bt .sum-rows { margin: 0; display: grid; }
+  .bt .sum-rows div { display: flex; justify-content: space-between; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line); font-size: 15.5px; }
+  .bt .sum-rows dt { color: var(--ink-2); }
+  .bt .sum-rows dd { margin: 0; font-family: var(--f-data); font-weight: 650; text-align: right; }
+  .bt .sum-rows .strong dt { color: var(--ink); font-weight: 650; }
+  .bt .sum-rows dd.opt { font-family: inherit; font-weight: 500; font-size: 14px; color: var(--muted); }
+  .bt .sum-rows div:last-child { border-bottom: 0; }
+  .bt .sum .scale { margin-top: -8px; }
+  .bt .sum .scale button { min-height: 44px; }
+  .bt .sum-note { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--chip); font-size: 14px; line-height: 1.4; color: var(--ink-2); }
+  .bt .sum-end { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 44px; font-size: 14.5px; color: var(--ink-2); }
+  .bt .sum-end b { color: var(--ink); font-family: var(--f-data); }
+  .bt .sum-end input { min-height: 42px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); color: var(--ink); font: inherit; }
+  .bt .sum-morebtn { justify-self: start; min-height: 40px; }
+
+  /* ── días de la semana (asignar rutina, hábitos) ── */
+  .bt .daychips { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; margin-top: 6px; }
+  .bt .daychips button, .bt .daychips span { display: grid; place-items: center; min-height: 44px; border: 1px solid var(--line); background: var(--raised); border-radius: 10px; font-weight: 600; font-size: 14px; color: var(--muted); transition: background-color var(--t2), border-color var(--t2), color var(--t2); }
+  .bt .daychips button[aria-pressed="true"], .bt .daychips span.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .bt .daychips.ro { margin-top: 10px; }
+  .bt .daychips.ro span { min-height: 34px; font-size: 13px; }
+  .bt .field small.daysum { color: var(--good); }
+  .bt .daysum b { font-size: 15px; font-weight: 700; }
+  /* Desde / Hasta lado a lado: que la fecha entre en un renglón. */
+  .bt .fields .field:not(.full) .dinput { font-size: 15px; padding: 10px; gap: 4px; }
+  .bt .plancard .card-h { align-items: flex-start; gap: 10px; }
+
+  /* ── tiempos de entrenamiento ── */
+  .bt .pg-sub { font-family: var(--f-display); font-stretch: 112%; font-size: 16px; font-weight: 620; margin: 20px 0 8px; }
+  .bt .tst { display: grid; gap: 10px; }
+  .bt .tst .pg-p { margin: 0; }
+  .bt .tst .pg-p.muted { font-size: 12.5px; color: var(--muted); }
+  .bt .tst-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .bt .tst-grid div { display: grid; gap: 2px; align-content: start; padding: 10px 12px; border-radius: 12px; background: var(--chip); }
+  .bt .tst-grid b { font-family: var(--f-data); font-size: 19px; font-weight: 650; }
+  .bt .tst-grid span { font-size: 12.5px; line-height: 1.3; color: var(--muted); }
+  .bt .tst-hist summary { display: flex; align-items: center; min-height: 44px; font-weight: 600; font-size: 14.5px; color: var(--good); cursor: pointer; }
+  .bt .tst-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
+  .bt .tst-row div { display: grid; gap: 1px; min-width: 0; }
+  .bt .tst-row b { font-size: 14.5px; font-weight: 600; overflow-wrap: anywhere; }
+  .bt .tst-row span { font-size: 12.5px; color: var(--muted); }
+  .bt .tst-row em { flex: none; font-style: normal; font-family: var(--f-data); font-weight: 650; }
+
+  @media (max-width: 340px) {
+    .bt .tm-clock { font-size: 31px; }
+    .bt .tm-btn { min-width: 98px; }
+    .bt .hy-clock { font-size: 36px; }
+    .bt .daychips { gap: 3px; }
+    .bt .daychips button, .bt .daychips span { font-size: 13px; }
+  }
+}

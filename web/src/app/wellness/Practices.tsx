@@ -320,7 +320,7 @@ function PracticeEditor({ initial, existing, dimensions, today, onSave, onClose 
               <input id="wp-habit" value={d.habit_name ?? ''} maxLength={80} placeholder="Ej.: Meditación" onChange={(e) => set({ habit_name: e.target.value })} />
               <small>Así se va a llamar el hábito de cada persona que se sume.</small>
             </div>
-            <HabitShape d={d} set={set} target={target} setTarget={setTarget} />
+            <HabitShape d={d} set={set} target={target} setTarget={setTarget} coach />
             <div className="field">
               <label htmlFor="wp-start">Empieza</label>
               <DateInput id="wp-start" value={d.start_on ?? ''} min={today} onChange={(e) => set({ start_on: e.target.value || null })} />

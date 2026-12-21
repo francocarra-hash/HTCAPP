@@ -2,7 +2,7 @@ import { ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from
 import { ApiError } from '../api';
 import {
   cloneRoutine, keepIds, routineToText, coachApi, ExerciseEntry, longDate, PreviewSession, Profile, relDays, Routine, Session, shortDate,
-  StudentListItem, todayIso, cap, firstName, CHANGE_CATEGORIES, ChangeCategory,
+  StudentListItem, todayIso, cap, firstName, CHANGE_CATEGORIES, ChangeCategory, DAY2, DAY_LONG_MON, dayNames, perWeek,
 } from './data';
 import { StudentPicker } from './StudentPicker';
 import { Avatar } from './social';
@@ -21,6 +21,8 @@ interface Draft {
   v: 1; at: number; editingId: string | null; ids: string[]; date: string; status: 'planned' | 'done'; title: string;
   routine: Routine; start: Start | null; baseId: string | null; mode: 'bloques' | 'texto'; text: string; textDirty: boolean;
   why: ChangeCategory | null; whyText: string;
+  /** Asignación semanal: se repite los días elegidos, desde la fecha y hasta `until` ('' = sin fecha de fin). */
+  repeat?: boolean; days?: number[]; until?: string; est?: string;
 }
 const DRAFT_KEY = 'autonom-plan-borrador';
 const DRAFT_DAYS = 14;
@@ -83,6 +85,14 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
   // Lo habitual es cargar la sesión que acaba de dar: arranca en "Registrar". Al editar, queda como estaba.
   const [status, setStatus] = useState<'planned' | 'done'>(d0?.status ?? editing?.status ?? 'done');
   const [title, setTitle] = useState(d0?.title ?? editing?.title ?? '');
+  // Asignar: lo habitual es elegir los días de la semana; «un solo día» sigue estando.
+  const [repeat, setRepeat] = useState(d0?.repeat ?? true);
+  const [days, setDays] = useState<number[]>(d0?.days ?? []);
+  const [until, setUntil] = useState(d0?.until ?? '');
+  const [est, setEst] = useState(d0?.est ?? (editing?.routine.est_min ? String(editing.routine.est_min) : ''));
+  const weekly = !editing && status === 'planned' && repeat;
+  const toggleDay = (i: number) => setDays((p) => (p.includes(i) ? p.filter((x) => x !== i) : [...p, i].sort((a, b) => a - b)));
+  const estMin = est.trim() && Number.isFinite(Number(est)) ? Math.min(600, Math.max(1, Math.round(Number(est)))) : null;
   const [routine, setRoutine] = useState<Routine | null>(d0 ? d0.routine : editing ? cloneKeepIds(editing.routine) : null);
   const [start, setStart] = useState<Start | null>(d0 ? d0.start : editing ? 'prev' : null);
   // Sesión que se usó como base: no se repite en el panel de referencia (ya está en la hoja).
@@ -105,15 +115,15 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
   useEffect(() => {
     if (first.current) { first.current = false; return; }
     touched.current = true;
-  }, [routine, text, title, date, status, ids, why, whyText]);
+  }, [routine, text, title, date, status, ids, why, whyText, repeat, days, until, est]);
   useEffect(() => {
     snapshot.current = routine && ids.length && touched.current && (routineCount(routine) > 0 || (mode === 'texto' && text.trim() !== ''))
-      ? { v: 1, at: Date.now(), editingId: editing?.id ?? null, ids, date, status, title, routine, start, baseId, mode, text, textDirty, why, whyText }
+      ? { v: 1, at: Date.now(), editingId: editing?.id ?? null, ids, date, status, title, routine, start, baseId, mode, text, textDirty, why, whyText, repeat, days, until, est }
       : null;
     if (!snapshot.current) return;
     const t = window.setTimeout(() => { if (snapshot.current && !saved.current) writeDraft(snapshot.current); }, 400);
     return () => window.clearTimeout(t);
-  }, [routine, ids, date, status, title, start, baseId, mode, text, textDirty, why, whyText, editing?.id]);
+  }, [routine, ids, date, status, title, start, baseId, mode, text, textDirty, why, whyText, editing?.id, repeat, days, until, est]);
   useEffect(() => {
     const flush = () => { if (snapshot.current && !saved.current) writeDraft(snapshot.current); };
     window.addEventListener('pagehide', flush);
@@ -191,6 +201,7 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
       if (!refSession) { toast('Todavía no hay una sesión anterior: arrancá en blanco.'); return; }
       replaceRoutine(cloneRoutine(refSession.routine));
       setBaseId(refSession.id);
+      if (!est && refSession.routine.est_min) setEst(String(refSession.routine.est_min));
     } else if (k === 'blank') {
       replaceRoutine({ blocks: [newBlock('list'), newBlock('circuit'), newBlock('superset')] });
       setBaseId(null);
@@ -210,7 +221,15 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
     try {
       const base = mode === 'texto' ? await readText() : routine;
       if (!base) return;
-      const clean = cleanRoutine(base);
+      const clean: Routine = { ...cleanRoutine(base), est_min: estMin };
+      if (weekly) {
+        if (!days.length) { setErr('Elegí al menos un día de entrenamiento.'); return; }
+        if (until && until < date) { setErr('La fecha de fin no puede ser anterior al inicio.'); return; }
+        await coachApi.createPlan({ student_ids: ids, title: title.trim() || null, routine: clean, weekdays: days, start_on: date, end_on: until || null });
+        discard();
+        onSaved(ids, `Rutina asignada: ${dayNames(days).toLowerCase()}, desde el ${shortDate(date)}`);
+        return;
+      }
       if (editing) {
         await coachApi.updateSession(editing.id, {
           date, title: title.trim() || null, status, participant_ids: ids, routine: clean,
@@ -280,6 +299,7 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
             <div className="actions" style={{ marginTop: 8 }}>
               <button className="btn sm primary" onClick={() => {
                 setIds(offer.ids); setDate(offer.date); setStatus(offer.status); setTitle(offer.title); setRoutine(offer.routine); setStart(offer.start);
+                setRepeat(offer.repeat ?? true); setDays(offer.days ?? []); setUntil(offer.until ?? ''); setEst(offer.est ?? '');
                 setBaseId(offer.baseId); setMode(offer.mode); setText(offer.text); setTextDirty(offer.textDirty); setOffer(null);
               }}>Seguir con esa</button>
               <button className="btn sm ghost" onClick={() => { dropDraft(); setOffer(null); }}>Descartarla</button>
@@ -313,20 +333,45 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
               onPick={(id) => { setIds((p) => [...p, id]); setAdding(false); }} /></div>
           : <button className="btn sm ghost" style={{ marginTop: 6, paddingLeft: 0 }} onClick={() => setAdding(true)}>{Icon.plus} Entrena con alguien más</button>}
         <div className="fields">
-          <div className="field">
-            <label htmlFor="pl-date">Fecha</label>
-            <DateInput id="pl-date" value={date} onChange={(e) => setDate(e.target.value)} />
-            {firstStudent?.next_session && !editing && <small>Próxima en su agenda: {shortDate(firstStudent.next_session.date)}{firstStudent.next_session.time ? ` ${firstStudent.next_session.time}` : ''}</small>}
-          </div>
-          <div className="field">
-            <label htmlFor="pl-title">Título (opcional)</label>
-            <input id="pl-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Ej. Hombros" />
-          </div>
           <div className="field full">
             <span className="lab">¿Cómo queda?</span>
             <Seg small value={status} onChange={setStatus}
               options={[['done', 'Registrar: ya la hicieron'], ['planned', 'Asignar: la hace y la tilda']]} />
           </div>
+          {weekly && (
+            <div className="field full">
+              <span className="lab">Días de entrenamiento</span>
+              <div className="daychips" role="group" aria-label="Días de entrenamiento">
+                {DAY2.map((l, i) => <button key={i} type="button" aria-pressed={days.includes(i)} aria-label={DAY_LONG_MON[i]} onClick={() => toggleDay(i)}>{l}</button>)}
+              </div>
+              <small className={days.length ? 'daysum' : undefined}>{days.length ? <><b>{perWeek(days.length)}</b>{days.length < 7 ? ` · ${dayNames(days)}` : ''}</> : 'Elegí al menos un día.'}</small>
+            </div>
+          )}
+          <div className="field">
+            <label htmlFor="pl-date">{weekly ? 'Desde' : 'Fecha'}</label>
+            <DateInput id="pl-date" value={date} onChange={(e) => setDate(e.target.value)} />
+            {firstStudent?.next_session && !editing && !weekly && <small>Próxima en su agenda: {shortDate(firstStudent.next_session.date)}{firstStudent.next_session.time ? ` ${firstStudent.next_session.time}` : ''}</small>}
+          </div>
+          {weekly && (
+            <div className="field">
+              <label htmlFor="pl-until">Hasta</label>
+              <DateInput id="pl-until" value={until} min={date} onChange={(e) => setUntil(e.target.value)} />
+              <small>{until ? <button type="button" className="linkbtn" onClick={() => setUntil('')}>Dejar sin fecha de fin</button> : 'Sin fecha de fin'}</small>
+            </div>
+          )}
+          <div className="field">
+            <label htmlFor="pl-title">Título (opcional)</label>
+            <input id="pl-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Ej. Hombros" />
+          </div>
+          <div className="field">
+            <label htmlFor="pl-est">Duración estimada (opcional)</label>
+            <input id="pl-est" type="number" inputMode="numeric" min={1} max={600} value={est} onChange={(e) => setEst(e.target.value)} placeholder="Minutos, ej. 55" />
+          </div>
+          {!editing && status === 'planned' && (
+            <div className="field full">
+              <button type="button" className="linkbtn" onClick={() => setRepeat(!repeat)}>{repeat ? 'Asignarla para un solo día' : 'Repetirla cada semana'}</button>
+            </div>
+          )}
         </div>
         </>
         )}
@@ -397,10 +442,10 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
         <div className="savebar">
           <div className="meta">
             <span>{mode === 'texto' ? (textDirty ? 'Texto con cambios' : 'Texto') : `${routine.blocks.length} bloques · ${count} ejercicios`}</span>
-            <span>{participants.map((p) => firstName(p.name)).join(' y ') || 'Elegí alumnos'} · {shortDate(date)}</span>
+            <span>{participants.map((p) => firstName(p.name)).join(' y ') || 'Elegí alumnos'} · {weekly ? (days.length ? perWeek(days.length).toLowerCase() : 'sin días') : shortDate(date)}</span>
           </div>
-          <button className="btn primary wide" disabled={busy || !ids.length || (mode === 'bloques' && !count)} onClick={save}>
-            {busy ? 'Guardando…' : editing ? 'Guardar cambios' : status === 'planned' ? `Asignar rutina para el ${shortDate(date)}` : 'Guardar como hecha'}
+          <button className="btn primary wide" disabled={busy || !ids.length || (mode === 'bloques' && !count) || (weekly && !days.length)} onClick={save}>
+            {busy ? 'Guardando…' : editing ? 'Guardar cambios' : weekly ? 'Asignar rutina' : status === 'planned' ? `Asignar rutina para el ${shortDate(date)}` : 'Guardar como hecha'}
           </button>
         </div>
       )}

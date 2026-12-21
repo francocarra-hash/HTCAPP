@@ -2,12 +2,11 @@ import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 're
 import {
   CAP_LABEL, CapacityId, capacityMix, checkableItems, Completion, firstName, fold, groupLabels, itemText, KIND_LABEL, longDate,
   Routine, RoutineBlock, RoutineItem, routineSummary, Session, shortDate, studentApi, timeAgo, cap, emptyResponse,
-  ExecutionDraft, RecordData,
+  ExecutionDraft, RecordData, minText, SRPE_LABEL, timerMinutes, timerState, TimerAction,
 } from './data';
-import { Celebration } from './Celebration';
 import { QuickLog, setsSummary, skipped } from './Record';
 import { CapTag, Icon } from './ui';
-import { ask, tell } from './dialog';
+import { tell } from './dialog';
 import { CapSheet } from './Method';
 import { VideoBtn } from './social';
 
@@ -213,8 +212,117 @@ function SessionIntro({ routine, total, onCap }: { routine: Routine; total: numb
   );
 }
 
-export function RoutinePlayer({ session, studentId, studentName, onProgress, onDone, toast }: {
+const FEEL = ['Muy duro', 'Duro', 'Bien', 'Muy bien', 'Genial'];
+const hhmm = (ms: number): string => new Date(ms).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false });
+
+/**
+ * Resumen al finalizar: el reloj queda frenado de forma provisional. Desde acá se guarda
+ * (un solo registro por sesión: reintentar no duplica) o se vuelve a la rutina tal como estaba.
+ */
+function TrainingSummary({ session, completion, checks, notes, done, total, series, onBack, onSaved }: {
+  session: Session; completion: Completion; checks: Set<string>; notes: Record<string, string>;
+  done: number; total: number; series: { done: number; total: number } | null;
+  onBack: () => Promise<void>; onSaved: () => void;
+}) {
+  const start = Date.parse(completion.started_at!);
+  const stop = Date.parse(completion.ended_at!);
+  // Hora de fin: la del reloj o la que corrija si se olvidó de frenarlo.
+  const [end, setEnd] = useState(stop);
+  const [fixing, setFixing] = useState(false);
+  const [fixErr, setFixErr] = useState('');
+  const [srpe, setSrpe] = useState<number | null>(null);
+  const [more, setMore] = useState(false);
+  const [feeling, setFeeling] = useState<number | null>(null);
+  const [comment, setComment] = useState('');
+  const [busy, setBusy] = useState<'save' | 'back' | null>(null);
+  const [err, setErr] = useState('');
+  const m = timerMinutes(completion, stop, end);
+  const left = total - done;
+  const fix = (v: string) => {
+    const [h, mi] = v.split(':').map(Number);
+    if (h == null || mi == null || Number.isNaN(h) || Number.isNaN(mi)) return;
+    // La misma hora y minuto en que frenó el reloj: no es una corrección.
+    if (v === hhmm(stop)) { setFixErr(''); setEnd(stop); return; }
+    const d = new Date(stop);
+    d.setHours(h, mi, 0, 0);
+    let t = d.getTime();
+    if (t > stop) t -= 86_400_000; // pasó la medianoche
+    if (t <= start || t > stop) { setFixErr(`Tiene que ser después de las ${hhmm(start)} (cuando empezaste) y no más tarde que ahora.`); return; }
+    setFixErr('');
+    setEnd(t);
+  };
+  const save = async () => {
+    setBusy('save'); setErr('');
+    try {
+      await studentApi.complete(session.id, {
+        checks: [...checks], notes, srpe, feeling, comment: comment.trim() || null,
+        ...(end !== stop ? { ended_at: new Date(end).toISOString() } : {}),
+      });
+      onSaved();
+    } catch {
+      // El resumen queda como está: reintentar guarda la misma sesión, no otra.
+      setErr('No se pudo guardar. Tu resumen sigue acá: revisá la conexión y probá de nuevo.');
+      setBusy(null);
+    }
+  };
+  const back = async () => {
+    setBusy('back'); setErr('');
+    try { await onBack(); } catch { setErr('No se pudo volver a la rutina. Probá de nuevo.'); setBusy(null); }
+  };
+  return (
+    <section className="card sum" aria-label="Resumen del entrenamiento">
+      <dl className="sum-rows">
+        <div><dt>Tiempo total</dt><dd>{minText(m.total)}</dd></div>
+        <div><dt>Pausas</dt><dd>{minText(m.pauses)}</dd></div>
+        <div className="strong"><dt>Tiempo sin pausas</dt><dd>{minText(Math.max(1, m.active))}</dd></div>
+        <div><dt>Ejercicios</dt><dd>{done} de {total}</dd></div>
+        {series && series.total > 0 && <div><dt>Series</dt><dd>{series.done} de {series.total}</dd></div>}
+        <div><dt>Esfuerzo percibido</dt><dd className={srpe != null ? undefined : 'opt'}>{srpe != null ? `${srpe} / 10` : 'Opcional'}</dd></div>
+      </dl>
+      <div className="scale" role="radiogroup" aria-label="Esfuerzo percibido, de 0 a 10">
+        {SRPE_LABEL.map((_, n) => (
+          <button key={n} type="button" role="radio" aria-checked={srpe === n} onClick={() => setSrpe(srpe === n ? null : n)}>{n}</button>
+        ))}
+      </div>
+      <div className="scale-ends"><span>0 · reposo</span><span>{srpe != null && SRPE_LABEL[srpe] ? SRPE_LABEL[srpe] : ''}</span><span>10 · máximo</span></div>
+
+      {left > 0 && <p className="sum-note">{left === 1 ? 'Quedó 1 ejercicio sin hacer' : `Quedaron ${left} ejercicios sin hacer`}: se guarda como incompleta, con lo que hiciste.</p>}
+
+      <div className="sum-end">
+        <span>Terminaste a las <b>{hhmm(end)}</b>{end !== stop ? ' (corregido)' : ''}</span>
+        {fixing
+          ? <input type="time" aria-label="Hora de fin" defaultValue={hhmm(end)} onChange={(e) => fix(e.target.value)} />
+          : <button className="linkbtn" onClick={() => setFixing(true)}>Corregir</button>}
+      </div>
+      {fixing && <p className="hint" style={{ margin: 0 }}>{fixErr || 'Si te olvidaste de frenar el reloj, poné la hora en que terminaste.'}</p>}
+
+      {more ? (
+        <div className="sum-more">
+          <div className="label">¿Cómo te sentiste?</div>
+          <div className="feel" role="group" aria-label="Cómo te sentiste">
+            {FEEL.map((l, i) => (
+              <button key={l} aria-pressed={feeling === i + 1} onClick={() => setFeeling(feeling === i + 1 ? null : i + 1)}><b>{i + 1}</b>{l}</button>
+            ))}
+          </div>
+          <div className="field" style={{ marginTop: 10 }}>
+            <textarea value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Algo para contarle a tu profe (opcional)" rows={2} aria-label="Comentario para tu profe" />
+          </div>
+        </div>
+      ) : <button className="linkbtn sum-morebtn" onClick={() => setMore(true)}>Contarle algo a tu profe</button>}
+
+      {err && <p className="err" role="alert">{err}</p>}
+      <button className="btn primary wide" disabled={busy != null} onClick={save}>{busy === 'save' ? 'Guardando…' : err ? 'Reintentar' : 'Guardar entrenamiento'}</button>
+      <button className="btn ghost wide" disabled={busy != null} onClick={back}>{busy === 'back' ? 'Volviendo…' : 'Volver a la rutina'}</button>
+    </section>
+  );
+}
+
+export function RoutinePlayer({ session, studentId, studentName, canStart, onTimer, onProgress, onDone, toast }: {
   session: Session; studentId: string; studentName: string;
+  /** La rutina es de hoy o de antes: se puede comenzar. Las que vienen sólo se miran. */
+  canStart: boolean;
+  /** Comenzar, pausar, reanudar, finalizar (provisional) o volver a la rutina. */
+  onTimer: (action: TimerAction) => Promise<unknown>;
   onProgress: (done: number, total: number) => void;
   onDone: () => void;
   toast?: (m: string) => void;
@@ -233,8 +341,10 @@ export function RoutinePlayer({ session, studentId, studentName, onProgress, onD
   const [checks, setChecks] = useState<Set<string>>(new Set(own?.checks ?? []));
   const [notes, setNotes] = useState<Record<string, string>>(own?.notes ?? {});
   const [noteOpen, setNoteOpen] = useState<string | null>(null);
-  const [completedAt, setCompletedAt] = useState<string | null>(own?.completed_at ?? null);
-  const [celebrate, setCelebrate] = useState(false);
+  const completedAt = own?.completed_at ?? null;
+  // Sin reloj andando es una vista previa: se mira todo, pero no se tilda ni se suma tiempo.
+  const tstate = timerState(own);
+  const preview = tstate === 'idle' && !completedAt;
   const [busy, setBusy] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [capOpen, setCapOpen] = useState<CapacityId | null>(null);
@@ -306,6 +416,7 @@ export function RoutinePlayer({ session, studentId, studentName, onProgress, onD
 
   const toggle = (id: string) => {
     if (completedAt) return;
+    if (preview) { toast?.(canStart ? 'Tocá «Comenzar entrenamiento» para empezar.' : 'Todavía no es el día de esta rutina.'); return; }
     dirty.current = true;
     setPicked(null);
     setChecks((p) => {
@@ -330,22 +441,37 @@ export function RoutinePlayer({ session, studentId, studentName, onProgress, onD
     toast?.(did ? 'Anotado' : 'Anotado: no lo hiciste');
   };
 
+  const begin = async () => {
+    if (busy) return;
+    setBusy(true);
+    try { await onTimer('start'); window.scrollTo(0, 0); }
+    catch (e) { await tell('No se pudo empezar', (e as Error).message); }
+    finally { setBusy(false); }
+  };
+  /** Finalizar: guarda los tildes y frena el reloj de forma provisional; el resumen decide si se guarda. */
   const finish = async () => {
-    const left = total - done;
-    if (left > 0 && !(await ask({
-      title: left === 1 ? 'Te falta 1 ejercicio' : `Te faltan ${left} ejercicios`,
-      body: 'Podés terminar igual: queda guardado lo que tildaste.',
-      confirm: 'Terminar igual', cancel: 'Sigo entrenando',
-    }))) return;
     setBusy(true);
     try {
-      const r = await studentApi.complete(session.id, { checks: [...checks], notes });
-      setCompletedAt(r.completion.completed_at);
-      setCelebrate(true);
+      await studentApi.progress(session.id, { checks: [...checks], notes });
+      await onTimer('stop');
+      window.scrollTo(0, 0);
     } catch (e) {
-      await tell('No se pudo guardar', (e as Error).message);
+      await tell('No se pudo finalizar', (e as Error).message);
     } finally { setBusy(false); }
   };
+  // Series del resumen: lo anotado si anotó, lo indicado si sólo tildó.
+  const series = useMemo(() => {
+    if (!rec?.plan) return null;
+    let all = 0, did = 0;
+    for (const i of items) {
+      const planned = rec.plan[i.id]?.sets.length ?? 0;
+      all += planned;
+      const mine = rec.executions.find((e) => e.item_id === i.id);
+      if (mine) did += skipped(mine.sets) ? 0 : new Set(mine.sets.filter((x) => x.done !== 'no').map((x) => x.n)).size;
+      else if (checks.has(i.id)) did += planned;
+    }
+    return { done: Math.min(did, Math.max(all, did)), total: Math.max(all, did) };
+  }, [rec, items, checks]);
 
   const row = (it: RoutineItem, replaced: boolean) => {
     if (it.who && !isMine(it.who, viewer)) return null;
@@ -376,7 +502,7 @@ export function RoutinePlayer({ session, studentId, studentName, onProgress, onD
         )}
         {open && recItem !== it.id && (
           <div className="rw-x">
-            <button className="chipbtn main" aria-label={`Anotar lo que hice en ${it.name}`} onClick={() => setRecItem(it.id)}>{Icon.edit} {mine ? 'Cambiar lo anotado' : 'Hice algo distinto'}</button>
+            {!preview && <button className="chipbtn main" aria-label={`Anotar lo que hice en ${it.name}`} onClick={() => setRecItem(it.id)}>{Icon.edit} {mine ? 'Cambiar lo anotado' : 'Hice algo distinto'}</button>}
             <button className={`chipbtn${note ? ' has' : ''}`} onClick={() => setNoteOpen(noteOpen === it.id ? null : it.id)}>{Icon.note} {note ? 'Editar nota' : 'Dejar una nota'}</button>
             <VideoBtn url={it.video} name={it.name} />
           </div>
@@ -389,10 +515,27 @@ export function RoutinePlayer({ session, studentId, studentName, onProgress, onD
     );
   };
 
+  if (tstate === 'stopped' && !completedAt && own) {
+    return (
+      <TrainingSummary session={session} completion={own} checks={checks} notes={notes} done={done} total={total} series={series}
+        onBack={async () => { await onTimer('reopen'); }} onSaved={onDone} />
+    );
+  }
+
   return (
     <>
       {completedAt && (
         <div className="done-banner">{Icon.check} Sesión terminada {timeAgo(completedAt)}. ¡Bien ahí!</div>
+      )}
+      {preview && (
+        <section className="tm-pre">
+          {canStart ? (
+            <>
+              <button className="btn primary wide" disabled={busy} onClick={begin}>{busy ? 'Empezando…' : done > 0 ? 'Continuar entrenamiento' : 'Comenzar entrenamiento'}</button>
+              <p>Estás mirando la rutina. El reloj arranca cuando tocás el botón{routine.est_min ? ` · ${routine.est_min} min estimados` : ''}.</p>
+            </>
+          ) : <p>Es la rutina del {longDate(session.date).replace(/ de \d{4}$/, '')}. Ese día la vas a poder empezar desde Hoy.</p>}
+        </section>
       )}
       <SessionIntro routine={routine} total={total} onCap={setCapOpen} />
       {blocks.map(({ b, ids, n, complete }, bi) => {
@@ -434,28 +577,20 @@ export function RoutinePlayer({ session, studentId, studentName, onProgress, onD
         );
       })}
       {routine.note && <div className="card"><p className="note-txt" style={{ margin: 0 }}>{routine.note}</p></div>}
-      {!completedAt && (
+      {!completedAt && !preview && (
         <div className="finish">
-          <button className="btn primary wide" disabled={busy || done === 0} onClick={finish}>
-            {busy ? 'Guardando…' : done === total ? <>{Icon.check} Terminar sesión</> : `Terminar sesión · ${done} de ${total}`}
+          <button className="btn primary wide" disabled={busy} onClick={finish}>
+            {busy ? 'Un momento…' : done === total ? <>{Icon.check} Finalizar entrenamiento</> : `Finalizar entrenamiento · ${done} de ${total}`}
           </button>
           <p>
-            {saveState === 'saving' ? 'Guardando…' : saveState === 'saved' ? 'Guardado' : saveState === 'error' ? 'Sin conexión: se guarda al terminar' : 'Tildá lo que hiciste tal cual. Si cambiaste series, repeticiones o peso, tocá el ejercicio y «Hice algo distinto».'}
+            {saveState === 'saving' ? 'Guardando…' : saveState === 'saved' ? 'Guardado' : saveState === 'error' ? 'Sin conexión: se guarda al finalizar' : 'Tildá lo que hiciste tal cual. Si cambiaste series, repeticiones o peso, tocá el ejercicio y «Hice algo distinto».'}
           </p>
         </div>
       )}
-      {celebrate && (
-        <Celebration
-          routine={routine} seed={session.id} done={done} total={total} studentName={studentName}
-          onClose={async (feeling, comment, srpe, minutes) => {
-            setCelebrate(false);
-            if (feeling || comment) await studentApi.complete(session.id, { feeling, comment }).catch(() => undefined);
-            if (srpe != null || minutes != null) {
-              await studentApi.saveRecord(session.id, { executions: [], response: { ...emptyResponse(), srpe, duration_min: minutes } }).catch(() => undefined);
-            }
-            onDone();
-          }}
-        />
+      {preview && canStart && (
+        <div className="finish">
+          <button className="btn primary wide" disabled={busy} onClick={begin}>{busy ? 'Empezando…' : done > 0 ? 'Continuar entrenamiento' : 'Comenzar entrenamiento'}</button>
+        </div>
       )}
       {capOpen && <CapSheet id={capOpen} count={capacityMix(routine).find((c) => c.id === capOpen)?.count} onClose={() => setCapOpen(null)} />}
     </>

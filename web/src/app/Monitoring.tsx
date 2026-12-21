@@ -1,3 +1,4 @@
+import { TimeStatsBlock } from './Tiempo';
 import { useEffect, useState } from 'react';
 import {
   cap, CAP_LABEL, CapacityId, CHANGE_CATEGORIES, coachApi, CompareGroup, firstName, Monitoring, PeriodKind, Profile, QualityEntry, shortDate, TRACKINGS,
@@ -50,6 +51,10 @@ export function CoachProgress({ profile, quality, onQualityChanged, toast, onOpe
         <div style={{ marginTop: 10 }}><Seg small value={mode} onChange={setMode} options={[['simple', 'Resumen'], ['detalle', 'Detalle']]} /></div>
         <p className="hint" style={{ margin: '10px 0 0' }}>Resumen del proceso de {firstName(profile.student.name)}. En su app lo ve ordenado en Proceso, Avances, Entrenamiento y Constancia.</p>
         <StudentProgress progress={profile.progress} quality={quality ?? []} coach />
+        <section className="card">
+          <div className="card-h"><h2>Tiempo de entrenamiento</h2><span className="mini">sin pausas</span></div>
+          <TimeStatsBlock studentId={id} version={profile} />
+        </section>
         <section className="card">
           <div className="card-h"><h2>Para vos</h2><span className="mini">últimos 28 días</span></div>
           {err ? <p className="err">No se pudo cargar: {err}</p> : !month ? <Skeleton /> : (

@@ -36,7 +36,11 @@ export interface RoutineBlock {
 /** Un bloque es entrada en calor si el profe lo marcó o, si no dijo nada, si el título lo dice. */
 export const isWarmup = (b: Pick<RoutineBlock, 'title' | 'warmup'>): boolean =>
   b.warmup ?? /(entrada en calor|calentamiento|warm ?-?up)/.test(fold(b.title));
-export interface Routine { blocks: RoutineBlock[]; note?: string | null }
+export interface Routine {
+  blocks: RoutineBlock[]; note?: string | null;
+  /** Duración estimada por el profe, en minutos (opcional). */
+  est_min?: number | null;
+}
 
 /** Largo máximo de un ejercicio o una nota (antes 140: no alcanzaba para una indicación completa). */
 export const ITEM_MAX = 600;
@@ -73,6 +77,7 @@ export const RoutineSchema = z.object({
     )
     .max(30),
   note: z.string().trim().max(4000, 'La nota de la sesión no puede pasar los 4000 caracteres.').nullable().optional(),
+  est_min: z.number().int().min(1, 'La duración estimada va de 1 a 600 minutos.').max(600, 'La duración estimada va de 1 a 600 minutos.').nullable().optional(),
 });
 
 /** "Copenhagen 30s+10r" → nombre "Copenhagen", dosis "30s+10r". */

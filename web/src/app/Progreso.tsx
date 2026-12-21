@@ -15,6 +15,7 @@ import {
 import { ReportScreen } from './Report';
 import { RoutineCompact } from './RoutineView';
 import { advanceText, isDone } from './Today';
+import { TimeStatsBlock } from './Tiempo';
 import { Icon, Seg, Sheet, Skeleton } from './ui';
 
 export type ProgSection = 'proceso' | 'avances' | 'entrenamiento' | 'constancia';
@@ -205,7 +206,13 @@ export function StudentProgressV2({ profile, cycles, evalAdvances, advances, coa
             <p className="pg-p">Cada sesión que hagas se suma acá, una sola vez.</p>
             <button className="btn primary wide" onClick={onToday}>Ir a Hoy</button>
           </>
-        ) : <Constancy profile={profile} />}
+        ) : (
+          <>
+            <Constancy profile={profile} />
+            <h3 className="pg-sub">Tiempo de entrenamiento</h3>
+            <TimeStatsBlock version={version} />
+          </>
+        )}
       </Row>
 
       {report && <ReportScreen report={report} onClose={() => { if (!report.seen_at) onSeen(report.id); setReport(null); }} />}
