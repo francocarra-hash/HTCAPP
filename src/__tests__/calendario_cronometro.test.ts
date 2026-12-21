@@ -180,7 +180,7 @@ describe('API — asignar por días, entrenar con reloj y guardar una sola vez',
   const clock = (hm: string) => jest.setSystemTime(new Date(at(hm)));
 
   test('sin días no se asigna; con días, cada alumno recibe sus sesiones', async () => {
-    const { mk, coach, me } = await setup();
+    const { a, auth, mk, coach, me } = await setup();
     const bruno = await mk('Bruno');
     const dana = await mk('Dana');
     const base = { student_ids: [bruno.id, dana.id], title: 'Fuerza y estabilidad', routine: routine(2, 55), start_on: '2026-12-21', end_on: null };
@@ -195,6 +195,10 @@ describe('API — asignar por días, entrenar con reloj y guardar una sola vez',
     expect(p.plans[0]).toMatchObject({ weekdays: [0, 2, 4], start_on: '2026-12-21', end_on: null });
     expect(p.sessions[0].routine.est_min).toBe(55);
     expect((await me(dana.tok)).sessions).toHaveLength(6);
+    // En la Agenda del profe no cuentan como clases: van aparte de las rutinas asignadas a un día.
+    const fin = (await request(a).get('/api/training/finance').set('Authorization', auth)).body.students.find((x: { id: string }) => x.id === bruno.id);
+    expect(fin.planned_days).toEqual([]);
+    expect(fin.plan_days).toHaveLength(6);
     // El profe cambia los días de Bruno: lo de Dana no se mueve.
     const changed = await coach('patch', `/api/training/plans/${p.plans[0].id}`, { weekdays: [1] });
     expect(changed.status).toBe(200);

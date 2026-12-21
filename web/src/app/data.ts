@@ -323,6 +323,8 @@ export interface FinanceStudent {
   id: string; name: string; username: string; billing: Billing | null; schedule: Schedule | null; created_at: string;
   first_date: string | null; last_date: string | null;
   session_days: string[]; planned_days: string[]; last_report_start: string | null;
+  /** Fechas pendientes de una rutina programada por días (no son clases de la Agenda). */
+  plan_days?: string[];
 }
 export interface FinanceData { today: string; students: FinanceStudent[]; payments: Payment[]; charges?: Charge[]; attendance: AttendanceRow[] }
 

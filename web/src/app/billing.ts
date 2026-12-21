@@ -191,7 +191,7 @@ export function makeFin(d: FinanceData): Fin {
     // Sin estado cargado: activo si entrenó en los últimos 2 meses, tiene agenda o rutina asignada, o es nuevo.
     const recent = s.last_date && daysBetween(s.last_date, today) <= 60;
     const agenda = occurrences(s.schedule, today, addDays(today, 14)).length > 0;
-    const planned = s.planned_days.some((x) => x >= today);
+    const planned = s.planned_days.some((x) => x >= today) || (s.plan_days ?? []).some((x) => x >= today);
     const nuevo = daysBetween(s.created_at.slice(0, 10), today) <= 30 && !s.last_date;
     return { estado: recent || agenda || planned || nuevo ? 'activo' : 'pausa', auto: true };
   };

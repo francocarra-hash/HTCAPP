@@ -1029,7 +1029,9 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
           last_date: realized[realized.length - 1]?.date ?? null,
           /** Días con sesión realizada: cuentan como presente si no hay otra marca. */
           session_days: [...new Set(realized.map((x) => x.date))],
-          planned_days: [...new Set(mine.filter((x) => x.status === 'planned' && !completedBy.get(x.id)?.has(st.id)).map((x) => x.date))],
+          // Las fechas de una rutina programada por días van aparte: son práctica del alumno, no una clase en la Agenda.
+          planned_days: [...new Set(mine.filter((x) => x.status === 'planned' && !x.plan_id && !completedBy.get(x.id)?.has(st.id)).map((x) => x.date))],
+          plan_days: [...new Set(mine.filter((x) => x.status === 'planned' && x.plan_id && !completedBy.get(x.id)?.has(st.id)).map((x) => x.date))],
           last_report_start: reports.find((r) => r.student_id === st.id)?.period_start ?? null,
         };
       }),
@@ -1692,7 +1694,8 @@ export function createStudentRouter(repo: TrainingRepository): Router {
         first_date: realized[0]?.date ?? null,
         last_date: realized[realized.length - 1]?.date ?? null,
         session_days: [...new Set(realized.map((x) => x.date))],
-        planned_days: [...new Set(sessions.filter((x) => x.status === 'planned' && !done.has(x.id)).map((x) => x.date))],
+        planned_days: [...new Set(sessions.filter((x) => x.status === 'planned' && !x.plan_id && !done.has(x.id)).map((x) => x.date))],
+        plan_days: [...new Set(sessions.filter((x) => x.status === 'planned' && x.plan_id && !done.has(x.id)).map((x) => x.date))],
         last_report_start: null,
       }],
       payments: payments.map((p) => ({ ...p, note: null })),
