@@ -7,6 +7,7 @@ import {
 import { StudentPicker } from './StudentPicker';
 import { Avatar } from './social';
 import { RoutineCompact, SessionNotes } from './RoutineView';
+import { DoneList, hasDone } from './Done';
 import { cleanRoutine, newBlock, RoutineBuilder, routineCount } from './RoutineBuilder';
 import { DateInput, Icon, Seg, Sheet, TopHeader } from './ui';
 import { ask } from './dialog';
@@ -182,8 +183,12 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
     return () => { live = false; };
   }, [ids[0]]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // La referencia es lo último que pasó: las fechas futuras de una programación semanal que todavía no empezó no cuentan.
   const refSessions = useMemo(
-    () => (ref?.sessions ?? []).filter((s) => s.id !== editing?.id && s.id !== baseId).slice(-4).reverse(),
+    () => (ref?.sessions ?? [])
+      .filter((s) => s.id !== editing?.id && s.id !== baseId
+        && !(s.plan_id && s.date > todayIso() && !s.completions.some((c) => c.completed_at || c.checks.length)))
+      .slice(-4).reverse(),
     [ref, editing?.id, baseId],
   );
   useEffect(() => { setRefIdx(0); }, [baseId]);
@@ -250,7 +255,7 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
       <div className="card-h">
         <div>
           <div className="label">Referencia</div>
-          <h3 style={{ textTransform: 'uppercase' }}>{refSession ? `Sesión ${refSession.status === 'planned' ? 'asignada' : 'anterior'}` : 'Sin sesiones previas'}</h3>
+          <h3 style={{ textTransform: 'uppercase' }}>{refSession ? `Sesión ${refSession.status === 'planned' && !refSession.completions.some((c) => c.completed_at) ? 'asignada' : 'anterior'}` : 'Sin sesiones previas'}</h3>
         </div>
         <button className="btn ghost sm" onClick={() => setRefOpen(!refOpen)} aria-expanded={refOpen}>{refOpen ? 'Ocultar' : 'Ver'}</button>
       </div>
@@ -261,8 +266,16 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
               options={refSessions.map((s, i): [string, string] => [String(i), shortDate(s.date)])} />
           )}
           <p className="hint">{cap(longDate(refSession.date))} · {relDays(refSession.date)}{firstStudent ? ` · ${firstName(firstStudent.name)}` : ''}</p>
-          <div style={{ display: 'grid', gap: 8, marginTop: 8 }}><RoutineCompact routine={refSession.routine} viewer={undefined} /></div>
-          <SessionNotes session={refSession} names={new Map(students.map((x) => [x.id, x.name]))} />
+          {firstStudent && hasDone(refSession, firstStudent.id, ref?.done?.[refSession.id]) ? (
+            <div style={{ marginTop: 10 }}>
+              <DoneList session={refSession} studentId={firstStudent.id} done={ref?.done?.[refSession.id]} name={firstStudent.name} />
+            </div>
+          ) : (
+            <>
+              <div style={{ display: 'grid', gap: 8, marginTop: 8 }}><RoutineCompact routine={refSession.routine} viewer={undefined} /></div>
+              <SessionNotes session={refSession} names={new Map(students.map((x) => [x.id, x.name]))} />
+            </>
+          )}
           <div className="actions">
             <button className="btn sm" onClick={async () => {
               if (routine && routineCount(routine) > 0 && !(await ask({ title: '¿Reemplazar lo que armaste?', body: 'Se pierde la rutina que tenés hasta ahora.', confirm: 'Reemplazar' }))) return;

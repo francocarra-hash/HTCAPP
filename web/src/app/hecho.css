@@ -1,0 +1,69 @@
+/*
+ * «Lo que hizo» (lo indicado por el profe y, al lado, lo que registró el alumno),
+ * la devolución del profe y los avisos de rutina completada.
+ * Mismos tokens que el resto; todo bajo .bt, en @layer components.
+ */
+@layer components {
+  /* ── lo que hizo ── */
+  .bt .dn { display: grid; gap: 8px; }
+  .bt .dn > .label { margin: 0; }
+  .bt .dn-when { margin: -4px 0 0; font-size: 13.5px; color: var(--muted); }
+  .bt .dn-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .bt .dn-chips span { font-family: var(--f-data); font-size: 12.5px; font-weight: 600; padding: 4px 9px; border-radius: 999px; background: var(--chip); color: var(--ink-2); white-space: nowrap; }
+  .bt .dn-table { display: grid; gap: 10px; margin-top: 4px; }
+  .bt .dn-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 0 2px; font-family: var(--f-data); font-size: 11px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .bt .dn-b { display: grid; }
+  .bt .dn-bt { font-size: 12.5px; font-weight: 650; color: var(--muted); padding: 0 2px 4px; }
+  .bt .dn-i { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; row-gap: 2px; padding: 9px 2px; border-top: 1px solid var(--line); }
+  .bt .dn-n { grid-column: 1 / -1; font-size: 15px; font-weight: 620; line-height: 1.25; overflow-wrap: anywhere; }
+  .bt .dn-rx, .bt .dn-did { font-size: 14.5px; line-height: 1.3; overflow-wrap: anywhere; }
+  .bt .dn-rx { color: var(--ink-2); }
+  .bt .dn-did { font-weight: 650; color: var(--good); font-variant-numeric: tabular-nums; }
+  .bt .dn-i.off .dn-did { font-weight: 500; color: var(--muted); }
+  /* Los rótulos se leen una vez arriba; en cada fila quedan sólo para lectores de pantalla. */
+  .bt .dn-i small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .bt .dn-q { grid-column: 1 / -1; margin-top: 3px; font-size: 13.5px; line-height: 1.35; color: var(--ink); background: var(--accent-soft); border-radius: 8px; padding: 6px 10px; overflow-wrap: anywhere; }
+  .bt .did-show { grid-column: 1 / -1; font-size: 13.5px; color: var(--good); font-variant-numeric: tabular-nums; }
+  .bt .did-show b { font-weight: 650; }
+  .bt .sbody .dn, .bt .plan-ref .dn { margin-top: 2px; }
+
+  /* ── devolución del profe ── */
+  .bt .fb { display: grid; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .bt .fb .label { margin: 0; }
+  .bt .fb textarea { width: 100%; min-height: 84px; resize: vertical; font: inherit; font-size: 16px; line-height: 1.35; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--raised); color: var(--ink); }
+  .bt .fb textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .bt .fb-text { margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--accent-soft); font-size: 15px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .bt .fb-meta { margin: 0; font-size: 12.5px; color: var(--muted); }
+  .bt .card > .fb + .actions, .bt .card > .dn + .actions { margin-top: 12px; }
+  .bt .snote.fbk { margin-top: 10px; }
+
+  /* Devolución en Hoy del alumno */
+  .bt .hy-fb { display: grid; gap: 8px; padding: 16px 18px; border-radius: 18px; background: var(--accent-soft); color: var(--ink); }
+  .bt .hy-fb .hy-k { color: var(--good); }
+  .bt .hy-fb p { margin: 0; font-size: 16.5px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .bt .hy-fb small { font-size: 13px; color: var(--ink-2); }
+  .bt .hy-fb button { justify-self: start; min-height: 40px; padding: 0 16px; border: 0; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-weight: 650; font-size: 14.5px; }
+
+  /* ── avisos ── */
+  /* El número va afuera del círculo: no se tiene que recortar. */
+  .bt .avatar.bell { overflow: visible; }
+  .bt .bell.has { background: var(--accent); color: var(--accent-ink); }
+  .bt .bell.has svg { transform-origin: 50% 12%; animation: bt-ring 1.1s var(--ease) 2; }
+  .bt .bell .count { top: -6px; right: -7px; min-width: 21px; height: 21px; border-radius: 11px; font-size: 12px; background: #B3392B; color: #fff; }
+  .bt .act.fresh { margin: 0 -10px; padding: 12px 10px; border-top-color: transparent; border-radius: 12px; background: var(--accent-soft); }
+  .bt .act.fresh + .act { border-top-color: transparent; }
+  .bt .act .nt.ok { display: flex; align-items: center; gap: 6px; color: var(--good); font-weight: 600; }
+  .bt .act .nt.ok svg { width: 15px; height: 15px; }
+  .bt .act .actions { margin-top: 2px; }
+  .bt .news { border: 1.5px solid var(--accent); }
+  .bt .news-i { width: 100%; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; text-align: left; padding: 11px 0; border: 0; border-top: 1px solid var(--line); background: none; color: var(--ink); }
+  .bt .news .card-h + .news-i { border-top: 0; }
+  .bt .news-i .new { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+  .bt .news-i span { display: grid; gap: 2px; min-width: 0; }
+  .bt .news-i b { font-size: 15.5px; font-weight: 650; overflow-wrap: anywhere; }
+  .bt .news-i small { font-size: 13px; color: var(--muted); }
+  .bt .news-i svg { width: 18px; height: 18px; color: var(--muted); transform: rotate(-90deg); }
+  .bt .news-i:active { opacity: .7; }
+}
+@keyframes bt-ring { 0%, 100% { transform: rotate(0); } 20% { transform: rotate(14deg); } 40% { transform: rotate(-12deg); } 60% { transform: rotate(8deg); } 80% { transform: rotate(-5deg); } }
+@media (prefers-reduced-motion: reduce) { .bt .bell.has svg { animation: none; } }

@@ -2,8 +2,9 @@ import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 're
 import {
   CAP_LABEL, CapacityId, capacityMix, checkableItems, Completion, firstName, fold, groupLabels, itemText, KIND_LABEL, longDate,
   Routine, RoutineBlock, RoutineItem, routineSummary, Session, shortDate, studentApi, timeAgo, cap, emptyResponse,
-  ExecutionDraft, RecordData, minText, SRPE_LABEL, timerMinutes, timerState, TimerAction, sessionNotes,
+  ExecutionDraft, RecordData, minText, SRPE_LABEL, timerMinutes, timerState, TimerAction, sessionNotes, DoneView,
 } from './data';
+import { DoneList, doneText, FeedbackBox, hasDone } from './Done';
 import { QuickLog, setsSummary, skipped } from './Record';
 import { CapTag, Icon } from './ui';
 import { tell } from './dialog';
@@ -29,8 +30,10 @@ function CapDots({ routine }: { routine: Routine }) {
 }
 
 /** Ítem de sólo lectura (+ notas de los alumnos en la vista del coach). */
-function ReadItem({ item, viewer, replaced, notes }: {
+function ReadItem({ item, viewer, replaced, notes, did }: {
   item: RoutineItem; viewer: Viewer; replaced: boolean; notes?: Array<{ who: string; note: string; checked: boolean }>;
+  /** Vista del profe: lo que el alumno registró en ese ejercicio. */
+  did?: string;
 }) {
   if (item.who) {
     const mine = isMine(item.who, viewer);
@@ -51,6 +54,7 @@ function ReadItem({ item, viewer, replaced, notes }: {
         {item.dose && <span className="rx">{item.dose}</span>}
         <VideoBtn url={item.video} name={item.name} />
       </div>
+      {did && <div className="did-show"><b>Hizo:</b> {did}</div>}
       {notes?.filter((n) => n.note).map((n, i) => (
         <div key={i} className="note-show"><b>{n.who}:</b> {n.note}</div>
       ))}
@@ -93,8 +97,10 @@ const blockSum = (b: RoutineBlock): string => {
 };
 
 /** Rutina como tarjetas numeradas que se expanden de a una (vista del coach y sesiones pasadas). */
-export function RoutineBlocks({ routine, viewer, completions, names, defaultOpen = 0 }: {
+export function RoutineBlocks({ routine, viewer, completions, names, defaultOpen = 0, done }: {
   routine: Routine; viewer: Viewer; completions?: Completion[]; names?: Map<string, string>; defaultOpen?: number | null;
+  /** Vista del profe: lo registrado por el alumno, para verlo debajo de cada ejercicio. */
+  done?: DoneView;
 }) {
   const [open, setOpen] = useState<number | null>(defaultOpen);
   const labels = useMemo(() => groupLabels(routine), [routine]);
@@ -124,6 +130,7 @@ export function RoutineBlocks({ routine, viewer, completions, names, defaultOpen
                 <div className="ex-inner">
                   {blockBody(b, labels, (items) => items.map((it, k) => (
                     <ReadItem key={it.id} item={it} viewer={viewer} notes={completions ? notesFor(it.id) : undefined}
+                      did={done?.items[it.id] ? doneText(done.items[it.id]!.sets) : undefined}
                       replaced={Boolean(viewer && isMine(items[k + 1]?.who, viewer))} />
                   )))}
                 </div>
@@ -650,7 +657,11 @@ export function RoutineCompact({ routine, viewer }: { routine: Routine; viewer: 
   );
 }
 
-export function HistoryList({ sessions, viewer, studentId, names, onEdit, onDelete, onRecord, onRepeat, initialOpen }: {
+export function HistoryList({ sessions, viewer, studentId, names, onEdit, onDelete, onRecord, onRepeat, initialOpen, done, feedback }: {
+  /** Profe: lo registrado en cada sesión (por id), para leerlo al lado de lo indicado. */
+  done?: Record<string, DoneView>;
+  /** Profe: puede dejar su devolución en las sesiones que el alumno terminó. */
+  feedback?: { onSaved: (c: Completion) => void; toast: (m: string) => void };
   /** Sesión que arranca desplegada (cuando se llega desde Hoy o Progreso). */
   initialOpen?: string | null;
   sessions: Session[];
@@ -696,6 +707,7 @@ export function HistoryList({ sessions, viewer, studentId, names, onEdit, onDele
                 {s.title ? `${cap(longDate(s.date))} · ` : ''}{routineSummary(s.routine)}
                 {who ? ` · ${who}` : ''}
                 {names && s.completions.some((c) => Object.values(c.notes).some((v) => v.trim())) ? ' · con notas' : ''}
+                {names && done?.[s.id] && Object.values(done[s.id]!.items).some((x) => x.source === 'client') ? ' · anotó series' : ''}
                 {names && s.date_note ? <><br /><span className="flag">⚠ {s.date_note}</span></> : null}
                 {names && s.auto_from && s.auto_from !== s.id ? (
                   <><br /><span className="flag">⚠ Se guardó sola al marcar presente{(() => {
@@ -707,14 +719,26 @@ export function HistoryList({ sessions, viewer, studentId, names, onEdit, onDele
             </summary>
             {openIds.has(s.id) && (
               <div className="sbody">
-                <RoutineCompact routine={s.routine} viewer={viewer} />
-                {names && s.completions.filter((c) => c.completed_at || Object.keys(c.notes).length).map((c) => (
-                  <div className="line" key={c.student_id}>
-                    <b>{firstName(names.get(c.student_id) ?? '—')} {c.completed_at ? `terminó ${timeAgo(c.completed_at)}` : 'está haciéndola'}</b>
-                    <span>{c.checks.length} ejercicios tildados{c.feeling ? ` · se sintió ${c.feeling}/5` : ''}</span>
-                  </div>
-                ))}
-                {names && <SessionNotes session={s} names={names} />}
+                {names && studentId && hasDone(s, studentId, done?.[s.id]) ? (
+                  <>
+                    <DoneList session={s} studentId={studentId} done={done?.[s.id]} name={names.get(studentId)} />
+                    {feedback && <FeedbackBox session={s} studentId={studentId} name={names.get(studentId)} {...feedback} />}
+                  </>
+                ) : (
+                  <>
+                    <RoutineCompact routine={s.routine} viewer={viewer} />
+                    {names && s.completions.filter((c) => c.completed_at || Object.keys(c.notes).length).map((c) => (
+                      <div className="line" key={c.student_id}>
+                        <b>{firstName(names.get(c.student_id) ?? '—')} {c.completed_at ? `terminó ${timeAgo(c.completed_at)}` : 'está haciéndola'}</b>
+                        <span>{c.checks.length} ejercicios tildados{c.feeling ? ` · se sintió ${c.feeling}/5` : ''}</span>
+                      </div>
+                    ))}
+                    {names && <SessionNotes session={s} names={names} />}
+                  </>
+                )}
+                {viewer && mine?.coach_feedback && (
+                  <p className="snote fbk"><b>Devolución de tu profe</b><span>{mine.coach_feedback}</span></p>
+                )}
                 {(onEdit || onDelete || onRecord || onRepeat) && (
                   <div className="actions" style={{ marginTop: 0 }}>
                     {onRecord && <button className="btn" onClick={() => onRecord(s)}>{Icon.note} {viewer ? 'Anotar lo que hice' : 'Corregir lo realizado'}</button>}

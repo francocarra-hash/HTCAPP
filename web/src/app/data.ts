@@ -140,6 +140,12 @@ export interface Completion {
   started_at?: string | null;
   ended_at?: string | null;
   pauses?: TimerPause[];
+  /** Cuándo vio el profe que el alumno la terminó (null = aviso sin revisar). */
+  coach_seen_at?: string | null;
+  /** Devolución del profe sobre la sesión terminada, y cuándo la leyó el alumno. */
+  coach_feedback?: string | null;
+  coach_feedback_at?: string | null;
+  feedback_seen_at?: string | null;
 }
 export interface TimerPause { from: string; to: string | null }
 export type TimerAction = 'start' | 'pause' | 'resume' | 'stop' | 'reopen';
@@ -237,6 +243,8 @@ export interface Progress {
 export interface Profile {
   student: Student;
   sessions: Session[];
+  /** Sólo para el profe: lo registrado en cada sesión (por id de sesión). */
+  done?: Record<string, DoneView>;
   progress: Progress;
   partners: Array<{ id: string; name: string; shared: number }>;
   next_sessions: Occurrence[];
@@ -374,6 +382,13 @@ export interface ActivityItem {
   session_date: string | null; session_title: string | null; completed_at: string;
   feeling: number | null; comment: string | null; checks: number; total: number;
   notes: Array<{ item: string; note: string }>; seen: boolean;
+  /** Devolución que ya le dejó el profe. */
+  feedback?: string | null;
+}
+/** Lo que quedó registrado de un alumno en una sesión: series por ejercicio, esfuerzo y minutos. */
+export interface DoneView {
+  items: Record<string, { sets: ExecSet[]; notes: string | null; source: 'coach' | 'client' }>;
+  srpe: number | null; minutes: number | null; note: string | null;
 }
 
 // ── lo realizado y monitoreo de carga ───────────────────────────────────────
@@ -618,7 +633,11 @@ export const coachApi = {
   saveExercise: (key: string, body: ExerciseBody) =>
     req<{ exercise: unknown }>(`/training/exercises/${encodeURIComponent(key)}`, json('PUT', body)),
   activity: () => req<{ items: ActivityItem[]; unseen: number }>('/training/activity'),
-  activitySeen: () => req<{ ok: true }>('/training/activity/seen', json('POST', {})),
+  activitySeen: (one?: { session_id: string; student_id: string }) => req<{ ok: true }>('/training/activity/seen', json('POST', one ?? {})),
+  done: (sessionId: string, studentId: string) =>
+    req<{ session: Session; student: { id: string; name: string }; done: DoneView | null }>(`/training/sessions/${sessionId}/done/${studentId}`),
+  feedback: (sessionId: string, studentId: string, text: string) =>
+    req<{ completion: Completion }>(`/training/sessions/${sessionId}/feedback/${studentId}`, json('PUT', { text })),
   linkAssessment: (id: string, assessment_id: string) =>
     req<{ assessment_ids: string[] }>(`/training/students/${id}/assessments`, json('POST', { assessment_id })),
   unlinkAssessment: (id: string, assessment_id: string) =>
@@ -688,6 +707,7 @@ export const studentApi = {
   reportSeen: (id: string) => req<{ ok: true }>(`/me/reports/${id}/seen`, json('POST', {})),
   updateMe: (body: { name?: string; age?: number | null; phone?: string | null; about?: string | null }) =>
     req<{ student: Student; phone: string | null }>('/me', json('PATCH', body)),
+  feedbackSeen: (sessionId: string) => req<{ ok: true }>(`/me/sessions/${sessionId}/feedback-seen`, json('POST', {})),
   record: (sessionId: string) => req<RecordData>(`/me/sessions/${sessionId}/record`),
   saveRecord: (sessionId: string, body: { executions: ExecutionDraft[]; response?: ResponseDraft | null; reason?: string | null }) =>
     req<RecordData>(`/me/sessions/${sessionId}/record`, json('PUT', body)),

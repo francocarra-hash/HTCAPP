@@ -5,7 +5,7 @@ import V3App from '../v3/V3App';
 import { api as v3api, DOMAIN_ES } from '../v3/shared';
 import { AssessmentSummary } from '../v3/types';
 import {
-  ActivityItem, coachApi, daysSince, FinanceData, Mark, socialApi, firstName, initials, localDateOf, longDate, ProcessPhase, Profile, relDays, Session,
+  ActivityItem, coachApi, Completion, daysSince, FinanceData, Mark, socialApi, firstName, initials, localDateOf, longDate, ProcessPhase, Profile, relDays, Session,
   SEX_LABEL, Sex, shortDate, Student, StudentListItem, timeAgo, todayIso, uid, whenLabel, cap,
   DAY2, DAY_LONG_MON, dayNames, perWeek, RoutinePlan,
   addDays,
@@ -21,7 +21,8 @@ import { CoachProgress } from './Monitoring';
 import { EvalsHome, EvalSummaryCard } from './Evals';
 import { BackupSheet } from './Backup';
 import { RecordSheet } from './Record';
-import { HistoryList, RoutineBlocks, SessionNotes } from './RoutineView';
+import { HistoryList, RoutineBlocks } from './RoutineView';
+import { DoneList, DoneSheet, FeedbackBox } from './Done';
 import { lastRealized, NextCard, ProcessTimeline } from './StudentApp';
 import { DateInput, Enter, Icon, Seg, Sheet, Skeleton, TabBar, TabDef, TopHeader, useDirection, useToast } from './ui';
 import { useWellnessPending, WellnessCoach, WellnessCoachCard } from './wellness/Coach';
@@ -102,6 +103,8 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
   const [menu, setMenu] = useState(false);
   const [activity, setActivity] = useState<{ items: ActivityItem[]; unseen: number } | null>(null);
   const [showActivity, setShowActivity] = useState(false);
+  // «Lo que hizo»: se abre desde un aviso (campana o Inicio).
+  const [doneOpen, setDoneOpen] = useState<{ sessionId: string; studentId: string } | null>(null);
   const [library, reloadLibrary] = useLibrary();
   const [toast, showToast] = useToast();
 
@@ -176,7 +179,8 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
 
   const right = (
     <>
-      <button className="avatar bell" onClick={() => setShowActivity(true)} aria-label={`Actividad${(activity?.unseen ?? 0) + avisosNuevos ? `: ${(activity?.unseen ?? 0) + avisosNuevos} nuevas` : ''}`}>
+      <button className={`avatar bell${(activity?.unseen ?? 0) + avisosNuevos > 0 ? ' has' : ''}`} onClick={() => setShowActivity(true)}
+        aria-label={`Avisos${(activity?.unseen ?? 0) + avisosNuevos ? `: ${(activity?.unseen ?? 0) + avisosNuevos} sin ver` : ''}`}>
         {Icon.bell}
         {(activity?.unseen ?? 0) + avisosNuevos > 0 && <span className="count">{(activity?.unseen ?? 0) + avisosNuevos}</span>}
       </button>
@@ -204,7 +208,9 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
           <div className="bt-page">
             <div className={`wrap${tab === 'planificar' ? ' wide' : ''}`}>
               {tab === 'hoy' && (
-                <HoyView fin={fin} right={right} onOpen={openStudent} onAttendance={onAttendance} reload={loadFin} toast={showToast} />
+                <HoyView fin={fin} right={right} onOpen={openStudent} onAttendance={onAttendance} reload={loadFin} toast={showToast}
+                  top={<NewsCard items={(activity?.items ?? []).filter((a) => !a.seen)} onAll={() => setShowActivity(true)}
+                    onOpen={(a) => setDoneOpen({ sessionId: a.session_id, studentId: a.student_id })} />} />
               )}
               {tab === 'finanzas' && <FinanzasView fin={fin} right={right} onOpen={openStudent} reload={loadFin} toast={showToast} onBack={() => setTab('mas')} />}
               {tab === 'asistencia' && <AttendanceRegister fin={fin} right={right} onOpen={openStudent} onBack={() => setTab('mas')} />}
@@ -265,7 +271,7 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
                     toast={showToast}
                     onBack={() => { setSelected(null); refresh(); window.scrollTo(0, 0); }}
                     onDeleted={() => { setSelected(null); refresh(); showToast('Alumno eliminado'); }}
-                    onChanged={refresh}
+                    onChanged={() => { refresh(); loadActivity(); }}
                     onPlan={startPlan}
                     onWellness={(sid) => { setWellStudent({ key: Date.now(), id: sid }); setTab('wellness'); window.scrollTo(0, 0); }}
                     onEvaluate={(s) => { setEvalStudent({ key: Date.now(), id: s.id }); setTab('evaluaciones'); window.scrollTo(0, 0); }}
@@ -354,8 +360,14 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
       )}
       {showActivity && (
         <ActivitySheet data={activity} avisos={avisos} vistos={vistos} onAvisos={verAvisos} onClose={() => setShowActivity(false)}
-          onSeen={() => { coachApi.activitySeen().then(() => setActivity((a) => (a ? { ...a, unseen: 0 } : a))).catch(() => undefined); }}
+          onSeen={() => { coachApi.activitySeen().then(loadActivity).catch(() => undefined); }}
+          onDone={(a) => { setShowActivity(false); setDoneOpen({ sessionId: a.session_id, studentId: a.student_id }); }}
           onOpen={(id, t) => { setShowActivity(false); openStudent(id, t); }} />
+      )}
+      {doneOpen && (
+        <DoneSheet sessionId={doneOpen.sessionId} studentId={doneOpen.studentId} toast={showToast} onSeen={loadActivity}
+          onClose={() => { setDoneOpen(null); loadActivity(); }}
+          onOpenStudent={(id) => { setDoneOpen(null); openStudent(id); }} />
       )}
     </>
   );
@@ -363,17 +375,18 @@ function CoachHome({ onLogout, authEnabled }: { onLogout: () => void; authEnable
 
 // ── actividad ───────────────────────────────────────────────────────────────
 
-function ActivitySheet({ data, avisos, vistos, onAvisos, onClose, onSeen, onOpen }: {
+function ActivitySheet({ data, avisos, vistos, onAvisos, onClose, onSeen, onOpen, onDone }: {
   data: { items: ActivityItem[]; unseen: number } | null; onClose: () => void; onSeen: () => void; onOpen: (studentId: string, tab?: DetailTab) => void;
+  onDone: (a: ActivityItem) => void;
   avisos: Array<{ s: { id: string; name: string }; key: string; t: string }>; vistos: Set<string>; onAvisos: () => void;
 }) {
   const [nuevos] = useState(() => new Set(avisos.filter((a) => !vistos.has(a.key)).map((a) => a.key)));
-  useEffect(() => { if (data?.unseen) onSeen(); onAvisos(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { onAvisos(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <Sheet title="Actividad" onClose={onClose}>
+    <Sheet title="Avisos" onClose={onClose}>
       {avisos.length > 0 && (
         <div className="card" style={{ marginTop: 0 }}>
-          <div className="label">Avisos</div>
+          <div className="label">Pagos</div>
           {avisos.map((a) => (
             <div key={a.key} className="act">
               <div className="act-h"><b>{nuevos.has(a.key) && <span className="new" aria-label="nuevo" />}{a.s.name}</b></div>
@@ -383,27 +396,56 @@ function ActivitySheet({ data, avisos, vistos, onAvisos, onClose, onSeen, onOpen
           ))}
         </div>
       )}
-      <p className="hint" style={{ margin: 0 }}>Sesiones que terminaron tus alumnos, con lo que anotaron.</p>
-      {!data ? <Skeleton /> : !data.items.length ? <p className="empty">Todavía nadie terminó una rutina asignada.</p> : (
+      <p className="hint" style={{ margin: 0 }}>Rutinas que completaron tus alumnos. Quedan como nuevas hasta que mirás lo que hicieron.</p>
+      {!data ? <Skeleton /> : !data.items.length ? <p className="empty">Todavía nadie completó una rutina asignada.</p> : (
         <div>
+          {data.unseen > 1 && <button className="btn ghost sm" style={{ paddingLeft: 0 }} onClick={onSeen}>Marcar las {data.unseen} como vistas</button>}
           {data.items.map((a) => (
-            <div key={`${a.session_id}${a.student_id}`} className="act">
+            <div key={`${a.session_id}${a.student_id}`} className={`act${a.seen ? '' : ' fresh'}`}>
               <div className="act-h">
-                <b>{!a.seen && <span className="new" aria-label="nuevo" />}{a.student_name} terminó su sesión</b>
+                <b>{!a.seen && <span className="new" aria-label="nuevo" />}{a.student_name} completó su rutina</b>
                 <span>{timeAgo(a.completed_at)}</span>
               </div>
               <div className="hint" style={{ margin: 0 }}>
                 {a.session_title ? `${a.session_title} · ` : ''}{a.session_date ? cap(longDate(a.session_date)) : ''} · {a.checks} de {a.total} ejercicios
-                {a.feeling ? ` · se sintió ${a.feeling}/5 (${FEEL_LABEL[a.feeling]})` : ''}
+                {a.feeling ? ` · se sintió ${FEEL_LABEL[a.feeling]} (${a.feeling}/5)` : ''}
               </div>
               {a.comment && <div className="quote">“{a.comment}”</div>}
               {a.notes.map((n, i) => <div key={i} className="nt"><b>{n.item}:</b> {n.note}</div>)}
-              <div><button className="btn ghost sm" style={{ paddingLeft: 0 }} onClick={() => onOpen(a.student_id)}>Ver perfil</button></div>
+              {a.feedback && <div className="nt ok">{Icon.check} Ya le dejaste tu devolución</div>}
+              <div className="actions" style={{ marginTop: 2 }}>
+                <button className={`btn sm${a.seen ? '' : ' primary'}`} onClick={() => onDone(a)}>Ver lo que hizo</button>
+                <button className="btn ghost sm" onClick={() => onOpen(a.student_id)}>Ver ficha</button>
+              </div>
             </div>
           ))}
         </div>
       )}
     </Sheet>
+  );
+}
+
+/** Inicio: rutinas completadas que el profe todavía no miró. */
+function NewsCard({ items, onOpen, onAll }: { items: ActivityItem[]; onOpen: (a: ActivityItem) => void; onAll: () => void }) {
+  if (!items.length) return null;
+  return (
+    <section className="card news" aria-label="Novedades">
+      <div className="card-h">
+        <h2>Novedades</h2>
+        <span className="pill accent">{items.length === 1 ? '1 sin revisar' : `${items.length} sin revisar`}</span>
+      </div>
+      {items.slice(0, 3).map((a) => (
+        <button key={`${a.session_id}${a.student_id}`} className="news-i" onClick={() => onOpen(a)}>
+          <i className="new" aria-hidden="true" />
+          <span>
+            <b>{a.student_name} completó su rutina</b>
+            <small>{a.session_title ? `${a.session_title} · ` : ''}{timeAgo(a.completed_at)} · mirá lo que hizo y dejale tu devolución</small>
+          </span>
+          {Icon.chev}
+        </button>
+      ))}
+      {items.length > 3 && <button className="btn ghost sm" style={{ paddingLeft: 0 }} onClick={onAll}>Ver los {items.length} avisos</button>}
+    </section>
   );
 }
 
@@ -766,9 +808,17 @@ function StudentDetail({ id, initialTab, fin, reloadFin, all, right, toast, onBa
   const planned = (profile?.sessions ?? []).filter((x) => x.status === 'planned' && !x.plan_id && !x.completions.some((c) => c.student_id === id && c.completed_at));
   const partnerIds = last?.participant_ids.filter((p) => p !== id) ?? [];
   const [repeating, setRepeating] = useState<Session | null>(null);
-  // Lo último que anotó al terminar una rutina (últimos 30 días), a la vista aunque no sea la última sesión.
-  const noted = [...(profile?.sessions ?? [])].reverse().find((x) => x.date >= addDays(todayIso(), -30)
-    && x.completions.some((c) => c.student_id === id && c.completed_at && (c.comment || Object.values(c.notes).some((v) => v.trim()))));
+  // La última rutina que terminó por su cuenta (últimos 30 días): arriba de todo, con lo que hizo en cada ejercicio.
+  const did = [...(profile?.sessions ?? [])].reverse().find((x) => x.date >= addDays(todayIso(), -30)
+    && x.completions.some((c) => c.student_id === id && c.completed_at));
+  const didUnseen = did?.completions.some((c) => c.student_id === id && c.completed_at && !c.coach_seen_at) ? did.id : null;
+  // Verla en la ficha también cuenta como aviso visto.
+  useEffect(() => {
+    if (didUnseen) coachApi.activitySeen({ session_id: didUnseen, student_id: id }).then(onChanged).catch(() => undefined);
+  }, [didUnseen, id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const putCompletion = (c: Completion) => setProfile((p) => p && {
+    ...p, sessions: p.sessions.map((x) => (x.id === c.session_id ? { ...x, completions: x.completions.map((y) => (y.student_id === c.student_id ? { ...y, ...c } : y)) } : x)),
+  });
 
   const remove = async (sess: Session) => {
     if (!(await ask({ title: `¿Borrar la sesión del ${longDate(sess.date)}?`, body: sess.participant_ids.length > 1 ? 'Se borra para todos los que la compartían.' : undefined, confirm: 'Borrar', danger: true }))) return;
@@ -809,7 +859,16 @@ function StudentDetail({ id, initialTab, fin, reloadFin, all, right, toast, onBa
                     {Icon.add} Planificar próxima{partnerIds.length ? ` (con ${partnerIds.map((p) => firstName(names.get(p) ?? '')).join(' y ')})` : ''}
                   </button>
                 </div>
-                {noted && <section className="card" style={{ marginTop: 12 }}><SessionNotes session={noted} studentId={id} names={names} context /></section>}
+                {did && (
+                  <section className="card" style={{ marginTop: 12 }}>
+                    <DoneList session={did} studentId={id} done={profile.done?.[did.id]} name={s.name} context />
+                    <FeedbackBox session={did} studentId={id} name={s.name} toast={toast} onSaved={putCompletion} />
+                    <div className="actions">
+                      <button className="btn sm" onClick={() => setRecording(did)}>{Icon.note} Corregir lo realizado</button>
+                      {!did.plan_id && <button className="btn sm" onClick={() => setRepeating(did)}>{Icon.calendar} Repetir cada semana</button>}
+                    </div>
+                  </section>
+                )}
                 <PlanCards plans={profile.plans ?? []} sessions={profile.sessions} studentId={id} toast={toast} onChanged={() => { load(); onChanged(); }} />
                 {planned.map((p) => (
                   <div key={p.id}>
@@ -826,10 +885,10 @@ function StudentDetail({ id, initialTab, fin, reloadFin, all, right, toast, onBa
                     <p className="hint" style={{ marginTop: 2 }}>
                       {p.title ? `${p.title} · ` : ''}{p.completions.some((c) => c.checks.length) ? 'La está haciendo' : 'Todavía no la empezó'}
                     </p>
-                    <RoutineBlocks routine={p.routine} viewer={undefined} completions={p.completions} names={names} defaultOpen={null} />
+                    <RoutineBlocks routine={p.routine} viewer={undefined} completions={p.completions} names={names} defaultOpen={null} done={profile.done?.[p.id]} />
                   </div>
                 ))}
-                {last ? (
+                {last && last.id === did?.id ? null : last ? (
                   <>
                     <div className="card-h" style={{ marginTop: 20 }}>
                       <h2>Última sesión</h2>
@@ -850,7 +909,7 @@ function StudentDetail({ id, initialTab, fin, reloadFin, all, right, toast, onBa
                       <button className="btn sm" onClick={() => setRecording(last)}>{Icon.note} Corregir lo realizado</button>
                       {!last.plan_id && <button className="btn sm" onClick={() => setRepeating(last)}>{Icon.calendar} Repetir cada semana</button>}
                     </div>
-                    <RoutineBlocks routine={last.routine} viewer={undefined} completions={last.completions} names={names} />
+                    <RoutineBlocks routine={last.routine} viewer={undefined} completions={last.completions} names={names} done={profile.done?.[last.id]} />
                   </>
                 ) : !planned.length && !(profile.plans ?? []).length && <p className="empty">Todavía no tiene sesiones. Planificale la primera.</p>}
               </>
@@ -867,7 +926,8 @@ function StudentDetail({ id, initialTab, fin, reloadFin, all, right, toast, onBa
                     <div>Hay {profile.sessions.filter((x) => x.date_note).length} fechas que estaban fuera de orden y se corrigieron solas. Abrí cada una (⚠) y confirmalas o editalas.</div>
                   </div>
                 )}
-                <HistoryList sessions={profile.sessions} viewer={undefined} studentId={s.id} names={names}
+                <HistoryList sessions={profile.sessions} viewer={undefined} studentId={s.id} names={names} done={profile.done}
+                  feedback={{ onSaved: putCompletion, toast }}
                   onEdit={(x) => onPlan(x.participant_ids, x)} onDelete={remove} onRecord={setRecording} onRepeat={setRepeating} />
               </>
             )}

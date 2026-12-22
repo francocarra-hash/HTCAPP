@@ -293,6 +293,27 @@ async function studentProfile(repo: TrainingRepository, student: Student, onlyOw
   };
 }
 
+/**
+ * Lo que quedó registrado de un alumno en cada sesión (series por ejercicio, esfuerzo y minutos),
+ * para que el profe lo lea al lado de lo que indicó. No incluye lo tomado de la planificación.
+ */
+async function doneFor(repo: TrainingRepository, studentId: string, sessionId?: string) {
+  const filter = { studentId, ...(sessionId ? { sessionId } : {}) };
+  const [executions, responses] = await Promise.all([repo.listExecutions(filter), repo.listResponses(filter)]);
+  type Done = { items: Record<string, { sets: Execution['sets']; notes: string | null; source: Source }>; srpe: number | null; minutes: number | null; note: string | null };
+  const out: Record<string, Done> = {};
+  const at = (id: string): Done => (out[id] ??= { items: {}, srpe: null, minutes: null, note: null });
+  for (const e of executions) {
+    if (e.origin === 'plan') continue;
+    at(e.session_id).items[e.item_id] = { sets: e.sets, notes: e.notes, source: e.source };
+  }
+  for (const r of responses) {
+    if (r.srpe == null && r.duration_min == null && !r.note) continue;
+    Object.assign(at(r.session_id), { srpe: r.srpe, minutes: r.duration_min, note: r.note });
+  }
+  return out;
+}
+
 // ── lo realizado: registro por serie y respuesta a la sesión ────────────────
 
 type RecordBody = ReturnType<typeof RecordInput.parse>;
@@ -613,7 +634,10 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
       return;
     }
     const profile = await studentProfile(repo, student, false);
-    res.json({ ...profile, assessment_ids: await repo.listAssessmentLinks(student.id), plans: await planViews(repo, student.id) });
+    res.json({
+      ...profile, assessment_ids: await repo.listAssessmentLinks(student.id), plans: await planViews(repo, student.id),
+      done: await doneFor(repo, student.id),
+    });
   }));
 
   router.get('/students/:id/time', handle(async (req, res) => {
@@ -1006,6 +1030,7 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
             item: byItem.get(id) ? itemText(byItem.get(id)!) : 'Ejercicio', note,
           })),
           seen: Boolean(c.coach_seen_at),
+          feedback: c.coach_feedback,
         };
       }),
     });
@@ -1422,9 +1447,39 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
     res.json({ ...(await calendarFeed(repo, true)), minutes: classMinutes() });
   }));
 
-  router.post('/activity/seen', handle(async (_req, res) => {
-    await repo.markActivitySeen();
+  /** Sin cuerpo marca todo como visto; con sesión y alumno, sólo ese aviso. */
+  router.post('/activity/seen', handle(async (req, res) => {
+    const one = z.object({ session_id: z.string().uuid(), student_id: z.string().uuid() }).optional().parse(
+      req.body && Object.keys(req.body).length ? req.body : undefined,
+    );
+    await repo.markActivitySeen(one);
     res.json({ ok: true });
+  }));
+
+  /** Lo que hizo un alumno en una sesión: la rutina, sus tildes y notas, y lo que registró en cada ejercicio. */
+  router.get('/sessions/:id/done/:studentId', handle(async (req, res) => {
+    const session = await repo.getSession(req.params.id!);
+    const student = await repo.getStudent(req.params.studentId!);
+    if (!session || !student || !session.participant_ids.includes(student.id)) {
+      fail(res, 404, 'NOT_FOUND', 'Sesión inexistente.');
+      return;
+    }
+    const [view] = await sessionViews(repo, [session], student.id);
+    res.json({
+      session: view, student: { id: student.id, name: student.name },
+      done: (await doneFor(repo, student.id, session.id))[session.id] ?? null,
+    });
+  }));
+
+  /** Devolución del profe sobre una sesión que el alumno terminó. Vacía = la borra. */
+  router.put('/sessions/:id/feedback/:studentId', handle(async (req, res) => {
+    const { text } = z.object({ text: z.string().max(1000) }).parse(req.body);
+    const completion = await repo.saveFeedback({ session_id: req.params.id!, student_id: req.params.studentId!, text: text.trim() || null });
+    if (!completion) {
+      fail(res, 409, 'NOT_COMPLETED', 'La devolución se deja cuando el alumno ya terminó la sesión.');
+      return;
+    }
+    res.json({ completion });
   }));
 
   router.post('/students/:id/assessments', handle(async (req, res) => {
@@ -1647,6 +1702,13 @@ export function createStudentRouter(repo: TrainingRepository): Router {
       } as z.infer<typeof RecordInput>, 'client');
     }
     res.json({ completion: c, minutes, state: timerState({ started_at: c.started_at, ended_at: c.ended_at, pauses: c.pauses }) });
+  }));
+
+  /** El alumno leyó la devolución del profe. */
+  router.post('/sessions/:id/feedback-seen', handle(async (req, res) => {
+    if (!(await ownSession(req, res))) return;
+    await repo.markFeedbackSeen(req.params.id!, res.locals.studentId as string);
+    res.json({ ok: true });
   }));
 
   /** Lo realizado en una sesión propia: series, esfuerzo y respuesta. */

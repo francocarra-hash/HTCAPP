@@ -12,6 +12,7 @@ import { DateInput, Enter, Icon, Seg, Sheet, Skeleton, TopHeader } from './ui';
 import { Avatar } from './social';
 import { CalendarSheet, ClassSheet } from './Agenda';
 import { addClass, dayState, tidy } from './agendaOps';
+import { ask } from './dialog';
 
 export type OpenStudent = (id: string, tab?: 'rutina' | 'pagos' | 'informes' | 'agenda') => void;
 type Toast = (m: string) => void;
@@ -23,8 +24,10 @@ const Pill = ({ c }: { c: { t: string; cls: string } }) => <span className={`pil
 const mins = (t: string): number => { const [h, m] = t.split(':').map(Number); return (h ?? 0) * 60 + (m ?? 0); };
 const enCuanto = (n: number): string => (n < 60 ? `${n} min` : n % 60 ? `${Math.floor(n / 60)} h ${n % 60} min` : `${n / 60} h`);
 
-export function HoyView({ fin, right, onOpen, onAttendance, reload, toast }: {
+export function HoyView({ fin, right, onOpen, onAttendance, reload, toast, top }: {
   fin: Fin | null; right: ReactNode; onOpen: OpenStudent; reload: () => void; toast: Toast;
+  /** Novedades (rutinas completadas sin revisar): van arriba de todo. */
+  top?: ReactNode;
   onAttendance: (ids: string[], day: string, mark: Mark | null) => void;
 }) {
   const [day, setDay] = useState<string | null>(null);
@@ -62,6 +65,7 @@ export function HoyView({ fin, right, onOpen, onAttendance, reload, toast }: {
     <>
       <TopHeader title="Autonom" brand sub={sub} right={right} />
       <Enter>
+        {top}
         <Ahora fin={fin} onOpen={onOpen} onAttendance={onAttendance} />
 
         <Attendance fin={fin} day={f} setDay={setDay} onOpen={onOpen} onAttendance={onAttendance} onMove={(id, de) => setMoving({ id, de })} onCalendar={() => setCal(true)} reload={reload} toast={toast} />
@@ -178,6 +182,20 @@ function Attendance({ fin, day, setDay, onOpen, onAttendance, onMove, onCalendar
 }) {
   const [extra, setExtra] = useState('');
   const [extraTime, setExtraTime] = useState('');
+  // Una rutina asignada no siempre es una clase: si el alumno entrena por su cuenta, sale de la Agenda y avisa cuando la completa.
+  const solo = async (st: FinanceStudent) => {
+    const ok = await ask({
+      title: `¿${firstName(st.name)} entrena por su cuenta?`,
+      body: 'Pasa a «Virtual asincrónico»: sus rutinas dejan de aparecer en tu Agenda como clase y te llega un aviso cuando las completa. Sus pagos pasan a contarse por programación, no por clase. Lo podés cambiar cuando quieras en su ficha, en Pagos.',
+      confirm: 'Sí, entrena por su cuenta',
+    });
+    if (!ok) return;
+    try {
+      await coachApi.updateStudent(st.id, { billing: { ...fin.billing(st), modalidad: 'virtual_asinc' } });
+      toast(`${firstName(st.name)} ya no aparece en la Agenda: te avisamos cuando complete su rutina`);
+      reload();
+    } catch (e) { toast((e as ApiError).message); }
+  };
   const week = weekOf(day);
   const list = fin.programados(day);
   const extras = fin.students.filter((s) => fin.marcaExplicita(s.id, day) && !list.some((x) => x.s.id === s.id))
@@ -278,6 +296,9 @@ function Attendance({ fin, day, setDay, onOpen, onAttendance, onMove, onCalendar
                 </div>
                 {!mk && !r.extra && day >= fin.today && dayState(r.s.schedule ?? emptySchedule(), day).kind === 'class' && (
                   <button className="linkbtn mover" onClick={() => onMove(r.s.id, day)}>Cambiar esta clase</button>
+                )}
+                {r.planned && !r.time && !r.extra && !mk && (
+                  <button className="linkbtn mover" onClick={() => solo(r.s)}>No es una clase: entrena por su cuenta</button>
                 )}
               </div>
             </div>

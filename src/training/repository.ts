@@ -118,6 +118,10 @@ export interface Completion {
   started_at: string | null;
   ended_at: string | null;
   pauses: Array<{ from: string; to: string | null }>;
+  /** Devolución del profe sobre la sesión terminada, y cuándo la vio el alumno. */
+  coach_feedback: string | null;
+  coach_feedback_at: string | null;
+  feedback_seen_at: string | null;
 }
 
 export interface Payment {
@@ -255,7 +259,11 @@ export interface TrainingRepository {
   createPlanSessions(plan: RoutinePlan, dates: string[]): Promise<number>;
   /** Sesiones terminadas por alumnos, más recientes primero. */
   listActivity(limit: number): Promise<Completion[]>;
-  markActivitySeen(): Promise<void>;
+  /** Marca como vistas por el profe todas las sesiones terminadas, o sólo una. */
+  markActivitySeen(one?: { session_id: string; student_id: string }): Promise<void>;
+  /** Devolución del profe (null la borra). Sólo sobre una sesión que el alumno ya terminó. */
+  saveFeedback(u: { session_id: string; student_id: string; text: string | null }): Promise<Completion | undefined>;
+  markFeedbackSeen(session_id: string, student_id: string): Promise<void>;
 
   listPayments(studentId?: string): Promise<Payment[]>;
   getPayment(id: string): Promise<Payment | null>;
@@ -476,6 +484,7 @@ export class InMemoryTrainingRepository implements TrainingRepository {
     const prev = this.completions.get(k) ?? {
       session_id: u.session_id, student_id: u.student_id, checks: [], notes: {}, completed_at: null,
       feeling: null, comment: null, coach_seen_at: null, updated_at: now, started_at: null, ended_at: null, pauses: [],
+      coach_feedback: null, coach_feedback_at: null, feedback_seen_at: null,
     };
     const next: Completion = {
       ...prev,
@@ -496,6 +505,7 @@ export class InMemoryTrainingRepository implements TrainingRepository {
     const prev = this.completions.get(k) ?? {
       session_id: u.session_id, student_id: u.student_id, checks: [], notes: {}, completed_at: null,
       feeling: null, comment: null, coach_seen_at: null, updated_at: now, started_at: null, ended_at: null, pauses: [],
+      coach_feedback: null, coach_feedback_at: null, feedback_seen_at: null,
     };
     const next: Completion = { ...prev, started_at: prev.started_at ?? u.started_at, ended_at: u.ended_at, pauses: clone(u.pauses), updated_at: now };
     this.completions.set(k, next);
@@ -539,9 +549,26 @@ export class InMemoryTrainingRepository implements TrainingRepository {
       .slice(0, limit)
       .map((c) => clone(c));
   }
-  async markActivitySeen(): Promise<void> {
+  async markActivitySeen(one?: { session_id: string; student_id: string }): Promise<void> {
     const now = new Date().toISOString();
-    for (const c of this.completions.values()) if (c.completed_at && !c.coach_seen_at) c.coach_seen_at = now;
+    for (const c of this.completions.values()) {
+      if (one && (c.session_id !== one.session_id || c.student_id !== one.student_id)) continue;
+      if (c.completed_at && !c.coach_seen_at) c.coach_seen_at = now;
+    }
+  }
+  async saveFeedback(u: { session_id: string; student_id: string; text: string | null }): Promise<Completion | undefined> {
+    const c = this.completions.get(`${u.session_id}:${u.student_id}`);
+    if (!c?.completed_at) return undefined;
+    const now = new Date().toISOString();
+    c.coach_feedback = u.text;
+    c.coach_feedback_at = u.text ? now : null;
+    c.feedback_seen_at = null;
+    c.coach_seen_at = c.coach_seen_at ?? now;
+    return clone(c);
+  }
+  async markFeedbackSeen(session_id: string, student_id: string): Promise<void> {
+    const c = this.completions.get(`${session_id}:${student_id}`);
+    if (c?.coach_feedback && !c.feedback_seen_at) c.feedback_seen_at = new Date().toISOString();
   }
 
   async listPayments(studentId?: string): Promise<Payment[]> {
@@ -839,6 +866,9 @@ const toCompletion = (r: any): Completion => ({
   started_at: ts(r.started_at),
   ended_at: ts(r.ended_at),
   pauses: (r.pauses ?? []) as Completion['pauses'],
+  coach_feedback: r.coach_feedback ?? null,
+  coach_feedback_at: ts(r.coach_feedback_at),
+  feedback_seen_at: ts(r.feedback_seen_at),
 });
 
 const STUDENT_COLS = 'id, name, username, age, sex, goal, notes, schedule, process, billing, about, created_at';
@@ -862,7 +892,7 @@ const SESSION_SELECT = `
     FROM training_sessions s
     LEFT JOIN training_session_participants p ON p.session_id = s.id`;
 const COMPLETION_COLS =
-  'session_id::text AS session_id, student_id::text AS student_id, checks, notes, completed_at, feeling, comment, coach_seen_at, updated_at, started_at, ended_at, pauses';
+  'session_id::text AS session_id, student_id::text AS student_id, checks, notes, completed_at, feeling, comment, coach_seen_at, updated_at, started_at, ended_at, pauses, coach_feedback, coach_feedback_at, feedback_seen_at';
 const json = (v: unknown): string | null => (v == null ? null : JSON.stringify(v));
 const numOrNull = (v: any): number | null => (v == null ? null : Number(v));
 
@@ -1219,9 +1249,29 @@ export class PgTrainingRepository implements TrainingRepository {
     );
     return r.rows.map(toCompletion);
   }
-  async markActivitySeen(): Promise<void> {
+  async markActivitySeen(one?: { session_id: string; student_id: string }): Promise<void> {
     await this.pool.query(
-      'UPDATE training_completions SET coach_seen_at = now() WHERE completed_at IS NOT NULL AND coach_seen_at IS NULL',
+      `UPDATE training_completions SET coach_seen_at = now() WHERE completed_at IS NOT NULL AND coach_seen_at IS NULL
+        ${one ? 'AND session_id = $1 AND student_id = $2' : ''}`,
+      one ? [one.session_id, one.student_id] : [],
+    );
+  }
+  async saveFeedback(u: { session_id: string; student_id: string; text: string | null }): Promise<Completion | undefined> {
+    const r = await this.pool.query(
+      `UPDATE training_completions
+          SET coach_feedback = $3, coach_feedback_at = CASE WHEN $3::text IS NULL THEN NULL ELSE now() END,
+              feedback_seen_at = NULL, coach_seen_at = COALESCE(coach_seen_at, now())
+        WHERE session_id = $1 AND student_id = $2 AND completed_at IS NOT NULL
+        RETURNING ${COMPLETION_COLS}`,
+      [u.session_id, u.student_id, u.text],
+    );
+    return r.rows[0] ? toCompletion(r.rows[0]) : undefined;
+  }
+  async markFeedbackSeen(session_id: string, student_id: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE training_completions SET feedback_seen_at = now()
+        WHERE session_id = $1 AND student_id = $2 AND coach_feedback IS NOT NULL AND feedback_seen_at IS NULL`,
+      [session_id, student_id],
     );
   }
   async listPayments(studentId?: string): Promise<Payment[]> {

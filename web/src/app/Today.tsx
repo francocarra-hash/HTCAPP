@@ -10,7 +10,7 @@ import { useEffect, useState } from 'react';
 import {
   addDays, CAP_LABEL, cap, capacityMix, checkableItems, clockText, Completion, DAY2, DAY_LONG_MON, EvalAdvance, FeaturedAdvance, firstName, fmtValue,
   localDateOf, longDate, minText, Modalidad, mondayOf, Occurrence, occurrences, planOn, Profile, RoutinePlan, serverNow, Session, shortDate,
-  timerSeconds, timerState, todayIso, WEEKDAYS, weekdayMon,
+  studentApi, timeAgo, timerSeconds, timerState, todayIso, WEEKDAYS, weekdayMon,
 } from './data';
 import { Icon } from './ui';
 import type { DayStatus, WellnessState, Habit, WeekSummary } from './wellness/api';
@@ -297,6 +297,19 @@ export function TodayHome({ profile, well, onWell, coachName, featured, evalAdva
   const [sel, setSel] = useState(today);
   const [week, setWeek] = useState(() => mondayOf(today));
 
+  // Devolución del profe sobre una rutina terminada: a la vista hasta que la lee (después queda en su Historial).
+  const [fbRead, setFbRead] = useState<Set<string>>(() => new Set());
+  const fb = [...profile.sessions].reverse().find((x) => own(x)?.coach_feedback && !own(x)?.feedback_seen_at && !fbRead.has(x.id));
+  const fbC = fb ? own(fb) : undefined;
+  const feedback = fb && fbC ? (
+    <section className="hy-fb" aria-label="Devolución de tu profe">
+      <div className="hy-k"><span>Devolución de {coach === 'Tu profe' ? 'tu profe' : coach}</span><span>{fbC.coach_feedback_at ? timeAgo(fbC.coach_feedback_at) : ''}</span></div>
+      <p>{fbC.coach_feedback}</p>
+      <small>Sobre {fb.title ?? 'tu rutina'} · {cap(longDate(fb.date)).replace(/ de \d{4}$/, '')}</small>
+      <button onClick={() => { setFbRead((r) => new Set(r).add(fb.id)); studentApi.feedbackSeen(fb.id).catch(() => undefined); }}>Listo, la leí</button>
+    </section>
+  ) : null;
+
   const toggle = async (h: Habit, date: string, done: boolean) => {
     if (!well || busy[h.id]) return;
     setBusy((b) => ({ ...b, [h.id]: true }));
@@ -433,6 +446,7 @@ export function TodayHome({ profile, well, onWell, coachName, featured, evalAdva
     const past = sel < today;
     return (
       <div className="hy">
+        {feedback}
         {calendar}
         <section className="hy-day" aria-label={longDate(sel)}>
           <div className="hy-day-k">{cap(longDate(sel).replace(/ de \d{4}$/, ''))}</div>
@@ -475,6 +489,7 @@ export function TodayHome({ profile, well, onWell, coachName, featured, evalAdva
 
   return (
     <div className="hy">
+      {feedback}
       {calendar}
       {cards}
       {nothing && (
