@@ -7,7 +7,8 @@
  * ejercicio validado mejora las sugerencias de los que todavía faltan.
  */
 import { ClassHint, isIncomplete, Resolved, resolveClass } from './classify';
-import { variantOf } from './progress';
+import { exerciseName } from './parser';
+import { exerciseKey, variantOf } from './progress';
 import { ExerciseMeta } from './repository';
 
 export interface Library {
@@ -45,7 +46,12 @@ export function buildLibrary(list: ExerciseMeta[]): Library {
       let cur = cache.get(ck);
       if (!cur) {
         const n = m?.name ?? name;
-        cur = resolveClass(n, m, m?.validated_at ? null : hintFor(key, n));
+        // El mismo ejercicio escrito con algo más («Horse Stance 1:45s», «Wall sit 5s push»): queda
+        // agrupado aparte, pero si el profe ya validó el ejercicio con ese nombre, rige esa validación.
+        const same = m ? undefined : meta.get(exerciseKey(exerciseName(n) || n));
+        cur = same?.validated_at && same.key !== key
+          ? resolveClass(same.name, same)
+          : resolveClass(n, m, m?.validated_at ? null : hintFor(key, n));
         cache.set(ck, cur);
       }
       return cur;
@@ -64,6 +70,6 @@ export function classView(cls: Resolved) {
     laterality: cls.laterality, laterality_source: src(cls.laterality, cls.auto.laterality),
     muscles: cls.muscles, muscles_source: src(cls.muscles, cls.auto.muscles),
     contacts_per_rep: cls.contacts_per_rep, applies: cls.applies,
-    validated: cls.validated, incomplete: isIncomplete(cls), hint_from: cls.hint_from,
+    validated: cls.validated, validated_at: cls.validated_at, incomplete: isIncomplete(cls, cls.validated), hint_from: cls.hint_from,
   };
 }

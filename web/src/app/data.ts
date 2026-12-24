@@ -369,12 +369,25 @@ export interface ExerciseEntry {
   laterality: 'bilateral' | 'unilateral' | null; laterality_source: 'coach' | 'auto' | null;
   muscles: { main: string[]; secondary: string[] } | null; muscles_source: 'coach' | 'auto' | null;
   contacts_per_rep: number | null; applies: boolean;
+  /** El profe ya revisó y confirmó la clasificación: no se vuelve a pedir ni la cambia una sugerencia. */
+  validated: boolean; validated_at: string | null;
+  /** Le falta algo para contar bien en la carga (capacidad, o patrón / músculo principal en fuerza). */
+  incomplete: boolean;
+  /** Si la sugerencia salió de otra variante ya validada, su nombre. */
+  hint_from: string | null;
 }
 export interface Option { id: string; label: string }
+/** Un ejercicio todavía sin validar, con la clasificación sugerida. */
+export type PendingExercise = Pick<ExerciseEntry, 'key' | 'name' | 'capacity' | 'capacity_source' | 'pattern' | 'pattern_source' | 'muscles' | 'muscles_source' | 'hint_from'>;
+export interface ReviewData { pending: PendingExercise[]; patterns: Option[]; muscles: Option[] }
+export interface ValidationStats { total: number; validated: number; pending: number; incomplete: number; uses_total: number; uses_validated: number }
+export interface ValidateItem { key: string; name: string; capacity: CapacityId | null; pattern: string | null; muscles: { main: string[]; secondary: string[] } | null }
 export interface ExerciseBody {
   name: string; capacity: CapacityId | null; description?: string | null; purpose?: string | null; video_url?: string | null; easier_key?: string | null;
   pattern?: string | null; laterality?: 'bilateral' | 'unilateral' | null; muscles?: { main: string[]; secondary: string[] } | null;
   contacts_per_rep?: number | null; applies?: boolean; scope?: 'siempre' | 'desde_hoy';
+  /** Guardar y validar: la clasificación queda confirmada por el profe. */
+  validate?: boolean;
 }
 
 export interface ActivityItem {
@@ -627,7 +640,10 @@ export const coachApi = {
   updateSession: (id: string, body: { date?: string; title?: string | null; status?: 'planned' | 'done'; participant_ids?: string[]; routine?: Routine; change_category?: ChangeCategory | null; change_reason?: string | null }) =>
     req<{ session: Session }>(`/training/sessions/${id}`, json('PATCH', body)),
   deleteSession: (id: string) => req<{ ok: true }>(`/training/sessions/${id}`, json('DELETE')),
-  exercises: () => req<{ exercises: ExerciseEntry[]; patterns?: Option[]; muscles?: Option[] }>('/training/exercises'),
+  exercises: () => req<{ exercises: ExerciseEntry[]; patterns?: Option[]; muscles?: Option[]; validation?: ValidationStats }>('/training/exercises'),
+  /** Ejercicios de una rutina que todavía no están validados. */
+  reviewExercises: (routine: Routine) => req<ReviewData & { total: number }>('/training/exercises/review', json('POST', { routine })),
+  validateExercises: (items: ValidateItem[]) => req<{ validated: number }>('/training/exercises/validate', json('POST', { items })),
   createExercise: (body: ExerciseBody) =>
     req<{ exercise: unknown }>('/training/exercises', json('POST', body)),
   saveExercise: (key: string, body: ExerciseBody) =>

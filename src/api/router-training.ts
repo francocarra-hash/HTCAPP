@@ -780,7 +780,6 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
       return {
         key, name,
         ...classView(lib.resolve(key, name)),
-        validated_at: m?.validated_at ?? null,
         description: m?.description ?? null,
         purpose: m?.purpose ?? null,
         video_url: m?.video_url ?? null,

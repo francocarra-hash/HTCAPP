@@ -1,6 +1,7 @@
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { ApiError } from '../api';
-import { CAP_INFO, CAP_LABEL, CAPACITIES, CapacityId, coachApi, ExerciseBody, ExerciseEntry, fold, Option, shortDate } from './data';
+import { CAP_INFO, CAP_LABEL, CAPACITIES, CapacityId, coachApi, ExerciseBody, ExerciseEntry, fold, Option, ReviewData, shortDate, ValidationStats } from './data';
+import { ClassReview } from './ClassReview';
 import { embedOf, VideoBtn } from './social';
 import { CapTag, Enter, Icon, Seg, Sheet, Skeleton, TopHeader } from './ui';
 
@@ -12,6 +13,13 @@ export function useLibrary(): [ExerciseEntry[], () => void] {
 }
 
 const PAGE = 80;
+/** Cuántos pendientes se revisan de una desde la biblioteca: los que más se programan primero. */
+const REVIEW_BATCH = 10;
+const pct = (part: number, total: number): string => {
+  if (!total) return '0';
+  const v = (100 * part) / total;
+  return (v > 0 && v < 10 ? v.toFixed(1) : String(Math.round(v))).replace('.', ',');
+};
 const whoUses = (names: string[]): string =>
   names.length > 3 ? `${names.slice(0, 3).join(', ')} y ${names.length - 3} más` : names.join(', ');
 
@@ -20,22 +28,28 @@ export function ExerciseLibrary({ avatar, toast }: { avatar: ReactNode; toast: (
   const [q, setQ] = useState('');
   const [capSel, setCapSel] = useState<CapacityId | 'none' | null>(null);
   const [vid, setVid] = useState<'all' | 'with' | 'without'>('all');
+  const [val, setVal] = useState<'all' | 'validated' | 'pending' | 'incomplete'>('all');
+  const [stats, setStats] = useState<ValidationStats | null>(null);
+  const [review, setReview] = useState<ReviewData | null>(null);
   const [defs, setDefs] = useState(false);
   const [editing, setEditing] = useState<ExerciseEntry | 'new' | null>(null);
   // Son miles: se muestran de a tandas para que la lista no trabe el celular.
   const [limit, setLimit] = useState(PAGE);
-  useEffect(() => setLimit(PAGE), [q, capSel, vid]);
+  useEffect(() => setLimit(PAGE), [q, capSel, vid, val]);
 
   const [opts, setOpts] = useState<{ patterns: Option[]; muscles: Option[] }>({ patterns: [], muscles: [] });
   const load = useCallback(() => {
-    coachApi.exercises().then((r) => { setList(r.exercises); setOpts({ patterns: r.patterns ?? [], muscles: r.muscles ?? [] }); }).catch(() => setList([]));
+    coachApi.exercises().then((r) => { setList(r.exercises); setStats(r.validation ?? null); setOpts({ patterns: r.patterns ?? [], muscles: r.muscles ?? [] }); }).catch(() => setList([]));
   }, []);
   useEffect(load, [load]);
 
   const shown = useMemo(() => (list ?? []).filter((e) =>
     (!q || fold(e.name).includes(fold(q))) &&
     (!capSel || (capSel === 'none' ? !e.capacity : e.capacity === capSel)) &&
-    (vid === 'all' || (vid === 'with' ? Boolean(e.video_url) : !e.video_url))), [list, q, capSel, vid]);
+    (vid === 'all' || (vid === 'with' ? Boolean(e.video_url) : !e.video_url)) &&
+    (val === 'all' || (val === 'validated' ? e.validated : val === 'pending' ? !e.validated : e.incomplete))), [list, q, capSel, vid, val]);
+  // Los pendientes que más se programan: validarlos primero es lo que más mejora la carga.
+  const nextUp = useMemo(() => (list ?? []).filter((e) => !e.validated && e.applies).slice(0, REVIEW_BATCH), [list]);
   const withVideo = (list ?? []).filter((e) => e.video_url).length;
   const counts = useMemo(() => {
     const m = new Map<string, number>();
@@ -46,12 +60,31 @@ export function ExerciseLibrary({ avatar, toast }: { avatar: ReactNode; toast: (
   return (
     <>
       <TopHeader title="Ejercicios" right={avatar}
-        sub={list && <><span><b>{list.length}</b> en la biblioteca</span><span><b>{withVideo}</b> con video</span></>} />
+        sub={list && <><span><b>{list.length}</b> en la biblioteca</span>{stats && <span><b>{pct(stats.validated, stats.total)}%</b> validados</span>}<span><b>{withVideo}</b> con video</span></>} />
       {!list ? <Skeleton /> : (
         <Enter>
           <div className="actions" style={{ marginTop: 4 }}>
             <button className="btn primary wide" onClick={() => setEditing('new')}>{Icon.plus} Nuevo ejercicio</button>
           </div>
+          {stats && stats.total > 0 && (
+            <section className="card val-card" data-testid="validacion">
+              <div className="label">Clasificación validada por vos</div>
+              <div className="val-top">
+                <div className="val-n"><b>{pct(stats.validated, stats.total)}%</b><span>{stats.validated} de {stats.total}</span></div>
+                {nextUp.length > 0 && (
+                  <button className="btn sm" onClick={() => setReview({ pending: nextUp, patterns: opts.patterns, muscles: opts.muscles })}>
+                    Revisar {nextUp.length === 1 ? 'el pendiente' : `${nextUp.length} pendientes`}
+                  </button>
+                )}
+              </div>
+              <div className="val-bar" role="img" aria-label={`${pct(stats.validated, stats.total)}% de los ejercicios validados`}><i style={{ width: `${stats.total ? (100 * stats.validated) / stats.total : 0}%` }} /></div>
+              <small className="hint">
+                {stats.validated === stats.total
+                  ? 'Toda la biblioteca está validada.'
+                  : <>Los validados cubren el <b>{pct(stats.uses_validated, stats.uses_total)}%</b> de lo que programás. Se revisan primero los que más usás.</>}
+              </small>
+            </section>
+          )}
           <input className="search" type="search" placeholder="Buscar ejercicio…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar ejercicio" style={{ marginTop: 12 }} />
           <div className="filters" role="group" aria-label="Filtrar por capacidad">
             <button className="tog" aria-pressed={!capSel} onClick={() => setCapSel(null)}>Todas</button>
@@ -66,6 +99,13 @@ export function ExerciseLibrary({ avatar, toast }: { avatar: ReactNode; toast: (
               </button>
             )}
           </div>
+          {stats && (
+            <div className="filters" role="group" aria-label="Filtrar por validación" style={{ marginTop: 0 }}>
+              <button className="tog" aria-pressed={val === 'validated'} onClick={() => setVal(val === 'validated' ? 'all' : 'validated')}>{Icon.check} Validados <span style={{ opacity: .7 }}>{stats.validated}</span></button>
+              <button className="tog" aria-pressed={val === 'pending'} onClick={() => setVal(val === 'pending' ? 'all' : 'pending')}>Pendientes de validación <span style={{ opacity: .7 }}>{stats.pending}</span></button>
+              <button className="tog" aria-pressed={val === 'incomplete'} onClick={() => setVal(val === 'incomplete' ? 'all' : 'incomplete')}>Clasificación incompleta <span style={{ opacity: .7 }}>{stats.incomplete}</span></button>
+            </div>
+          )}
           <div className="filters" role="group" aria-label="Filtrar por video" style={{ marginTop: 0 }}>
             <button className="tog" aria-pressed={vid === 'with'} onClick={() => setVid(vid === 'with' ? 'all' : 'with')}>{Icon.play} Con video <span style={{ opacity: .7 }}>{withVideo}</span></button>
             <button className="tog" aria-pressed={vid === 'without'} onClick={() => setVid(vid === 'without' ? 'all' : 'without')}>Sin video</button>
@@ -80,10 +120,14 @@ export function ExerciseLibrary({ avatar, toast }: { avatar: ReactNode; toast: (
                 {e.capacity
                   ? <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
                       <CapTag id={e.capacity} label={CAP_LABEL[e.capacity]} />
-                      {e.capacity_source === 'auto' && <span className="tag">auto</span>}
+                      {e.validated ? <span className="tag ok">{Icon.check} validado</span> : e.capacity_source === 'auto' && <span className="tag">auto</span>}
+                      {e.incomplete && <span className="tag warn">incompleta</span>}
                       {!e.applies && <span className="tag">no suma a la carga</span>}
                     </span>
-                  : <span className="tag">{e.applies ? 'sin clasificar' : 'no suma a la carga'}</span>}
+                  : <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                      <span className="tag">{e.applies ? 'sin clasificar' : 'no suma a la carga'}</span>
+                      {e.validated && <span className="tag ok">{Icon.check} validado</span>}
+                    </span>}
                 <span className="m">
                   {e.uses ? `${e.uses} usos · ${whoUses(e.students)}${e.last_text ? ` · último: ${e.last_text}` : ''}` : 'Creado a mano · todavía sin usar'}
                 </span>
@@ -100,6 +144,10 @@ export function ExerciseLibrary({ avatar, toast }: { avatar: ReactNode; toast: (
       {editing && (
         <ExerciseSheet entry={editing === 'new' ? null : editing} all={list ?? []} patterns={opts.patterns} muscles={opts.muscles} onClose={() => setEditing(null)}
           onSaved={(msg) => { setEditing(null); toast(msg); load(); }} />
+      )}
+      {review && (
+        <ClassReview data={review} intro="Los pendientes que más programás."
+          onClose={(n) => { setReview(null); if (n) { toast(n === 1 ? '1 ejercicio validado' : `${n} ejercicios validados`); load(); } }} />
       )}
     </>
   );
@@ -143,11 +191,12 @@ function ExerciseSheet({ entry, all, patterns, muscles, onClose, onSaved }: {
     capacity !== entry!.capacity || (pattern.trim() || null) !== entry!.pattern || laterality !== entry!.laterality || applies !== entry!.applies
     || !sameSet(main, entry!.muscles?.main ?? []) || !sameSet(secondary, entry!.muscles?.secondary ?? [])
     || (capacity === 'reactividad' ? contactsNum : null) !== (entry!.contacts_per_rep ?? null));
-  // Si era una sugerencia automática, es una corrección y vale para todo; si ya lo habías fijado vos, rige hacia adelante.
-  const wasMine = Boolean(entry) && [entry!.capacity_source, entry!.pattern_source, entry!.laterality_source, entry!.muscles_source].includes('coach');
-  const scopeNow = scope ?? (wasMine ? 'desde_hoy' : 'siempre');
+  // Por defecto una corrección vale también para lo ya hecho: se recalcula todo el historial.
+  const scopeNow = scope ?? 'siempre';
   const patternKnown = !pattern || patterns.some((x) => x.id === pattern);
-  const save = async () => {
+  const validated = Boolean(entry?.validated);
+  const canSave = Boolean(name.trim()) && videoOk && easierOk && contactsOk;
+  const save = async (validate: boolean) => {
     setBusy(true); setErr('');
     try {
       const body: ExerciseBody = {
@@ -155,10 +204,11 @@ function ExerciseSheet({ entry, all, patterns, muscles, onClose, onSaved }: {
         pattern: pattern.trim() || null, laterality, muscles: main.length || secondary.length ? { main, secondary } : null,
         contacts_per_rep: capacity === 'reactividad' ? contactsNum : null, applies,
         ...(classChanged && used ? { scope: scopeNow } : {}),
+        ...(validate ? { validate: true } : {}),
       };
       if (entry) await coachApi.saveExercise(entry.key, body);
       else await coachApi.createExercise(body);
-      onSaved(entry ? 'Ejercicio actualizado' : 'Ejercicio agregado a la biblioteca');
+      onSaved(validate && !validated ? (entry ? 'Clasificación validada' : 'Ejercicio agregado y validado') : entry ? 'Ejercicio actualizado' : 'Ejercicio agregado a la biblioteca');
     } catch (e) { setErr((e as ApiError).message); } finally { setBusy(false); }
   };
   return (
@@ -168,6 +218,11 @@ function ExerciseSheet({ entry, all, patterns, muscles, onClose, onSaved }: {
           <label htmlFor="ex-name">Nombre</label>
           <input id="ex-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ej. Copenhagen" />
           {entry && <small>Cambiar el nombre no cambia las sesiones ya cargadas: sigue agrupando el mismo ejercicio.</small>}
+        </div>
+        <div className={`field full val-state${validated ? ' is-ok' : ''}`} data-testid="estado-validacion">
+          {validated
+            ? <><b>{Icon.check} Clasificación validada por vos</b><small>{entry?.validated_at ? `El ${shortDate(entry.validated_at.slice(0, 10))}. ` : ''}Ninguna sugerencia la cambia. Si la modificás acá, se actualiza para todos tus alumnos.</small></>
+            : <><b>Clasificación pendiente de validación</b><small>{entry?.hint_from ? `Patrón y músculos tomados de «${entry.hint_from}», que ya validaste. ` : entry ? 'Lo que ves es lo sugerido por el nombre o lo que guardaste antes. ' : ''}Revisá capacidad, patrón y músculos y tocá «Guardar y validar».</small></>}
         </div>
         <div className="field full">
           <span className="lab">Capacidad</span>
@@ -197,7 +252,7 @@ function ExerciseSheet({ entry, all, patterns, muscles, onClose, onSaved }: {
                   <option value="__otro">Otro… (crear uno)</option>
                 </select>
               )}
-              <small>{entry?.pattern_source === 'auto' && pattern === entry.pattern ? 'Sugerido por el nombre: revisalo. ' : ''}Cada serie cuenta en un solo patrón.</small>
+              <small>{entry?.pattern_source === 'auto' && pattern === entry.pattern ? (entry.hint_from ? `Tomado de «${entry.hint_from}»: revisalo. ` : 'Sugerido por el nombre: revisalo. ') : ''}Cada serie cuenta en un solo patrón.</small>
             </div>
             <div className="field full">
               <span className="lab">¿Se hace de un lado por vez?</span>
@@ -264,7 +319,14 @@ function ExerciseSheet({ entry, all, patterns, muscles, onClose, onSaved }: {
         </p>
       )}
       {err && <p className="err">{err}</p>}
-      <button className="btn primary wide" disabled={busy || !name.trim() || !videoOk || !easierOk || !contactsOk} onClick={save}>{busy ? 'Guardando…' : 'Guardar'}</button>
+      {validated ? (
+        <button className="btn primary wide" disabled={busy || !canSave} onClick={() => save(false)}>{busy ? 'Guardando…' : 'Guardar'}</button>
+      ) : (
+        <>
+          <button className="btn primary wide" disabled={busy || !canSave} onClick={() => save(true)}>{busy ? 'Guardando…' : 'Guardar y validar'}</button>
+          <button className="btn ghost wide" disabled={busy || !canSave} onClick={() => save(false)}>Guardar sin validar</button>
+        </>
+      )}
     </Sheet>
   );
 }

@@ -152,6 +152,7 @@ export type Resolved = Classification & {
   auto: { capacity: boolean; pattern: boolean; laterality: boolean; muscles: boolean };
   /** Validada por el profe: nada de lo que se ve es una sugerencia. */
   validated: boolean;
+  validated_at: string | null;
   /** Si algo salió de un ejercicio validado de la misma familia, cuál. */
   hint_from: string | null;
 };
@@ -168,7 +169,7 @@ export function resolveClass(name: string, stored?: StoredClass | null, hint?: C
       capacity: stored.capacity ?? null, pattern: stored.pattern ?? null, laterality: stored.laterality ?? null, muscles: stored.muscles ?? null,
       contacts_per_rep: stored.contacts_per_rep ?? null, applies: stored.applies ?? true,
       auto: { capacity: false, pattern: false, laterality: false, muscles: false },
-      validated: true, hint_from: null,
+      validated: true, validated_at: stored.validated_at, hint_from: null,
     };
   }
   // La capacidad puede cambiar entre variantes (isométrica, a una pierna, con salto): manda el nombre.
@@ -195,20 +196,22 @@ export function resolveClass(name: string, stored?: StoredClass | null, hint?: C
       laterality: !stored?.laterality && laterality != null,
       muscles: !stored?.muscles && muscles != null,
     },
-    validated: false, hint_from: used ? hint!.from : null,
+    validated: false, validated_at: null, hint_from: used ? hint!.from : null,
   };
 }
 
 /**
  * ¿Le falta algo a la clasificación para contar bien en la carga? Sin capacidad no entra en
- * ninguna; el trabajo de fuerza necesita además patrón y al menos un músculo principal.
- * Lo que el profe marcó como «No aplica» no cuenta: no le falta nada.
+ * ninguna; el trabajo de fuerza necesita además un músculo principal y un patrón. Si el profe
+ * la validó sin patrón, es su decisión (un curl de bíceps no tiene patrón de la lista): no falta.
+ * Lo que marcó como «No aplica» no cuenta: no le falta nada.
  */
-export function isIncomplete(c: Classification): boolean {
+export function isIncomplete(c: Classification, validated = false): boolean {
   if (!c.applies) return false;
   if (!c.capacity) return true;
-  if (c.capacity !== 'fuerza' && c.capacity !== 'potencia') return false;
-  return !c.pattern || !c.muscles?.main.length;
+  // Sólo el trabajo de fuerza se cuenta por patrón y por músculo.
+  if (c.capacity !== 'fuerza') return false;
+  return !c.muscles?.main.length || (!c.pattern && !validated);
 }
 
 export interface ClassHistory { key: string; valid_until: string; classification: Classification }

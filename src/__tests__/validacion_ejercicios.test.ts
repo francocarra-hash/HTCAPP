@@ -43,9 +43,13 @@ describe('clasificación: lo validado manda', () => {
     const base = { laterality: null, contacts_per_rep: null, applies: true };
     expect(isIncomplete({ ...base, capacity: null, pattern: null, muscles: null })).toBe(true);
     expect(isIncomplete({ ...base, capacity: 'fuerza', pattern: null, muscles: { main: ['gluteos'], secondary: [] } })).toBe(true);
+    // Validado sin patrón: fue decisión del profe (un curl de bíceps no tiene patrón de la lista).
+    expect(isIncomplete({ ...base, capacity: 'fuerza', pattern: null, muscles: { main: ['biceps'], secondary: [] } }, true)).toBe(false);
+    expect(isIncomplete({ ...base, capacity: 'fuerza', pattern: null, muscles: null }, true)).toBe(true);
     expect(isIncomplete({ ...base, capacity: 'fuerza', pattern: 'dominante_cadera', muscles: { main: [], secondary: ['gluteos'] } })).toBe(true);
     expect(isIncomplete({ ...base, capacity: 'fuerza', pattern: 'dominante_cadera', muscles: { main: ['gluteos'], secondary: [] } })).toBe(false);
     // Movilidad, estabilidad, etc. no llevan patrón ni músculos: con la capacidad alcanza.
+    expect(isIncomplete({ ...base, capacity: 'potencia', pattern: null, muscles: null })).toBe(false);
     expect(isIncomplete({ ...base, capacity: 'movilidad', pattern: null, muscles: null })).toBe(false);
     // Lo que no aplica a la carga no tiene nada que completar.
     expect(isIncomplete({ ...base, applies: false, capacity: null, pattern: null, muscles: null })).toBe(false);
@@ -67,6 +71,16 @@ describe('clasificación: lo validado manda', () => {
     expect(lib.resolve('goblet squat', 'Goblet squat')).toMatchObject({ hint_from: null, pattern: 'dominante_rodilla' });
     // Y el validado no se toca a sí mismo.
     expect(lib.resolve('push up', 'Push up')).toMatchObject({ validated: true, hint_from: null });
+  });
+
+  test('el mismo ejercicio escrito con algo más hereda la validación: no se vuelve a pedir', () => {
+    const lib = buildLibrary([meta('horse stance', 'Horse Stance', {
+      capacity: 'fuerza', pattern: 'antirrotacion', muscles: { main: ['oblicuos'], secondary: [] }, validated_at: '2026-12-01T10:00:00Z',
+    })]);
+    // «Horse Stance 1:45s» quedó agrupado con otra clave, pero es el mismo ejercicio.
+    expect(lib.resolve('horse s stance', 'Horse Stance')).toMatchObject({ validated: true, validated_at: '2026-12-01T10:00:00Z', pattern: 'antirrotacion', hint_from: null });
+    // Otro nombre no hereda la validación: a lo sumo, la sugerencia.
+    expect(lib.resolve('horse maza stance', 'Horse Stance maza')).toMatchObject({ validated: false });
   });
 
   test('lo guardado a mano en un pendiente vale más que la pista de la variante', () => {

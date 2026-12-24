@@ -219,3 +219,47 @@
     .bt .scale button { font-size: 13px; min-height: 36px; }
   }
 }
+
+/* Validación de la clasificación de ejercicios */
+@layer components {
+  .bt .tag.ok { display: inline-flex; align-items: center; gap: 3px; color: var(--ok, var(--accent)); border-color: color-mix(in srgb, var(--ok, var(--accent)) 40%, transparent); }
+  .bt .tag.ok svg { width: 10px; height: 10px; flex: none; }
+  .bt .tag.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+  .bt .val-card { margin-top: 12px; display: grid; gap: 8px; }
+  .bt .val-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .bt .val-top .btn { flex: none; white-space: nowrap; }
+  .bt .val-n span { white-space: nowrap; }
+  .bt .val-n { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .bt .val-n b { font-family: var(--f-display, inherit); font-size: 28px; font-weight: 600; line-height: 1; }
+  .bt .val-n span { color: var(--muted); font-size: 13px; }
+  .bt .val-bar { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
+  .bt .val-bar i { display: block; height: 100%; min-width: 0; border-radius: inherit; background: var(--accent); transition: width .4s ease; }
+  .bt .val-card .hint { margin: 0; }
+  .bt .val-state { padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line)); border-radius: 10px; background: color-mix(in srgb, var(--warn) 7%, transparent); display: grid; gap: 2px; }
+  .bt .val-state b { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+  .bt .val-state b svg { width: 15px; height: 15px; flex: none; }
+  .bt .val-state.is-ok { border-color: color-mix(in srgb, var(--ok, var(--accent)) 40%, var(--line)); background: color-mix(in srgb, var(--ok, var(--accent)) 7%, transparent); }
+  .bt .val-state.is-ok b { color: var(--ok, var(--accent)); }
+
+  .bt .clv { display: grid; gap: 10px; }
+  .bt .clv-card { border: 1px solid var(--line); border-radius: 12px; background: var(--raised); padding: 10px 12px; display: grid; gap: 8px; }
+  .bt .clv-card.is-done { opacity: .7; }
+  .bt .clv-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 34px; }
+  .bt .clv-head b { font-size: 15px; min-width: 0; overflow-wrap: anywhere; }
+  .bt .clv-ok { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 600; color: var(--ok, var(--accent)); white-space: nowrap; }
+  .bt .clv-ok svg { width: 15px; height: 15px; }
+  .bt .clv-sum { display: grid; gap: 6px; font-size: 13.5px; }
+  .bt .clv-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .bt .clv-mus { display: grid; gap: 2px; color: var(--ink-2); font-size: 13px; }
+  .bt .clv-mus i { font-style: normal; color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; margin-right: 4px; }
+  .bt .clv-edit { display: grid; gap: 10px; }
+  .bt .clv-edit .field { margin: 0; }
+  .bt .clv-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .bt .clv-foot small { color: var(--muted); font-size: 12px; min-width: 0; }
+  .bt .clv-foot small.warn-t { color: var(--warn); }
+  .bt .clv-foot .btn { flex: none; }
+  .bt .clv-note { text-align: center; margin: 0; }
+  .bt .clv-actions { display: flex; gap: 8px; position: sticky; bottom: calc(-20px - env(safe-area-inset-bottom, 0px)); padding: 10px 0 calc(12px + env(safe-area-inset-bottom, 0px)); margin-bottom: -8px; background: linear-gradient(to bottom, transparent, var(--surface) 12px); }
+  .bt .clv-actions .btn { min-height: 48px; }
+  .bt .clv-actions .btn.primary { flex: 1; }
+}

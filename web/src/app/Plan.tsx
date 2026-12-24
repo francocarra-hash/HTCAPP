@@ -1,7 +1,7 @@
 import { ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../api';
 import {
-  cloneRoutine, keepIds, routineToText, coachApi, ExerciseEntry, longDate, PreviewSession, Profile, relDays, Routine, Session, shortDate,
+  cloneRoutine, keepIds, routineToText, coachApi, ExerciseEntry, longDate, PreviewSession, Profile, relDays, ReviewData, Routine, Session, shortDate,
   StudentListItem, todayIso, cap, firstName, CHANGE_CATEGORIES, ChangeCategory, DAY2, DAY_LONG_MON, dayNames, perWeek,
 } from './data';
 import { StudentPicker } from './StudentPicker';
@@ -11,6 +11,7 @@ import { DoneList, hasDone } from './Done';
 import { cleanRoutine, newBlock, RoutineBuilder, routineCount } from './RoutineBuilder';
 import { DateInput, Icon, Seg, Sheet, TopHeader } from './ui';
 import { ask } from './dialog';
+import { ClassReview } from './ClassReview';
 
 type Start = 'prev' | 'blank' | 'paste';
 
@@ -220,6 +221,22 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
   const toggle = (id: string) => setIds((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   const count = routine ? routineCount(routine) : 0;
 
+  // Con la rutina ya guardada: si usa ejercicios que el profe todavía no validó, se ofrece revisarlos.
+  // Nunca frena el guardado: si no hay pendientes (o la consulta falla), sigue como siempre.
+  const [review, setReview] = useState<{ data: ReviewData; msg: string } | null>(null);
+  const finish = async (saved: Routine, msg: string) => {
+    discard();
+    let data: ReviewData | null = null;
+    try { data = await coachApi.reviewExercises(saved); } catch { /* la revisión es opcional */ }
+    if (data?.pending.length) setReview({ data, msg });
+    else onSaved(ids, msg);
+  };
+  const closeReview = (validated: number) => {
+    const msg = review?.msg ?? '';
+    setReview(null);
+    onSaved(ids, validated ? `${msg} · ${validated === 1 ? '1 ejercicio validado' : `${validated} ejercicios validados`}` : msg);
+  };
+
   const save = async () => {
     if (!routine) return;
     setBusy(true); setErr('');
@@ -231,8 +248,7 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
         if (!days.length) { setErr('Elegí al menos un día de entrenamiento.'); return; }
         if (until && until < date) { setErr('La fecha de fin no puede ser anterior al inicio.'); return; }
         await coachApi.createPlan({ student_ids: ids, title: title.trim() || null, routine: clean, weekdays: days, start_on: date, end_on: until || null });
-        discard();
-        onSaved(ids, `Rutina asignada: ${dayNames(days).toLowerCase()}, desde el ${shortDate(date)}`);
+        await finish(clean, `Rutina asignada: ${dayNames(days).toLowerCase()}, desde el ${shortDate(date)}`);
         return;
       }
       if (editing) {
@@ -240,12 +256,10 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
           date, title: title.trim() || null, status, participant_ids: ids, routine: clean,
           change_category: why, change_reason: whyText.trim() || null,
         });
-        discard();
-        onSaved(ids, 'Sesión actualizada');
+        await finish(clean, 'Sesión actualizada');
       } else {
         await coachApi.createRoutine({ date, title: title.trim() || null, status, participant_ids: ids, routine: clean });
-        discard();
-        onSaved(ids, status === 'planned' ? `Rutina asignada para el ${shortDate(date)}` : 'Sesión registrada');
+        await finish(clean, status === 'planned' ? `Rutina asignada para el ${shortDate(date)}` : 'Sesión registrada');
       }
     } catch (e) { setErr((e as ApiError).message); } finally { setBusy(false); }
   };
@@ -460,6 +474,7 @@ export function PlanSession({ students, initialIds, editing, avatar, library, on
           onRoutine={(r) => { replaceRoutine(r); setBaseId(null); setStart('paste'); setPasting(false); }}
           onImported={(n) => { setPasting(false); onSaved(ids, `${n} sesiones importadas`); }} />
       )}
+      {review && <ClassReview data={review.data} onClose={closeReview} />}
     </>
   );
 }
