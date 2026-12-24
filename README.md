@@ -52,6 +52,17 @@ npm run demo:build   # scoring multi-dominio: Stability crítica → P1 → BUIL
 npm run dev          # API en :3000 (ts-node)
 ```
 
+## Calidad: integración continua, staging y datos ficticios
+
+Cada cambio pasa por GitHub Actions (tipos, Jest, compilación, integración con PostgreSQL
+y pruebas en el navegador). Hay un entorno de pruebas con datos ficticios reiniciables,
+separado de producción. Guía completa: [docs/ci-y-staging.md](docs/ci-y-staging.md).
+
+```bash
+npm run test:integration   # sobre un PostgreSQL descartable (APP_ENV=test, DATABASE_URL)
+npm run staging:reset      # carga o reinicia el escenario ficticio (nunca en producción)
+```
+
 ## API
 
 | Método | Ruta | Descripción |

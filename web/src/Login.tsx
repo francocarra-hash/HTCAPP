@@ -28,7 +28,7 @@ export default function Login({ onDone }: { onDone: (role: Role) => void }) {
   return (
     <div className="bt bt-login">
       <ThemeToggle className="corner" />
-      <form onSubmit={submit} className="card">
+      <form onSubmit={submit} className="card" data-testid="login">
         <div className="brand">
           <BrandLogo />
           <p>Tu cuerpo, en constante desarrollo</p>
@@ -36,17 +36,17 @@ export default function Login({ onDone }: { onDone: (role: Role) => void }) {
         <div className="fields" style={{ marginTop: 24 }}>
           <div className="field full">
             <label htmlFor="lg-user">Usuario</label>
-            <input id="lg-user" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+            <input id="lg-user" data-testid="login-usuario" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false}
               value={username} onChange={(e) => setUsername(e.target.value)} autoFocus />
           </div>
           <div className="field full">
             <label htmlFor="lg-pass">Contraseña</label>
-            <input id="lg-pass" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+            <input id="lg-pass" data-testid="login-clave" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
           </div>
         </div>
-        {error && <p className="err">{error}</p>}
+        {error && <p className="err" data-testid="login-error">{error}</p>}
         <div className="actions">
-          <button type="submit" className="btn primary wide" disabled={!username.trim() || !password || busy}>
+          <button type="submit" data-testid="login-entrar" className="btn primary wide" disabled={!username.trim() || !password || busy}>
             {busy ? <span className="spin" aria-label="Ingresando" /> : 'Entrar'}
           </button>
         </div>

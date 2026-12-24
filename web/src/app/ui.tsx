@@ -126,7 +126,7 @@ export function TabBar<T extends string>({ tabs, current, onChange }: { tabs: Ta
       <div className="in" style={{ ['--n' as string]: tabs.length, ['--ti' as string]: idx }}>
         <span className="ind" aria-hidden="true" />
         {tabs.map((t) => (
-          <button key={t.id} aria-current={t.id === current ? 'page' : 'false'} onClick={() => onChange(t.id)}
+          <button key={t.id} data-testid={`tab-${t.id}`} aria-current={t.id === current ? 'page' : 'false'} onClick={() => onChange(t.id)}
             aria-label={t.badge ? `${t.label}: ${t.badge} sin leer` : undefined}>
             <span className="ticon">{t.icon}{t.badge ? <span className="tbadge">{t.badge > 99 ? '99+' : t.badge}</span> : null}</span>
             {t.label}

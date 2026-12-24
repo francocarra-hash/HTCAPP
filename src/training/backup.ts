@@ -16,6 +16,7 @@ import { parseBody } from './parser';
 import { StoredSession, Student, TrainingRepository } from './repository';
 import { itemText, Routine, routineFromParsed, RoutineItem } from './routine';
 import { localNow } from './schedule';
+import { isTestEnv } from '../env';
 
 function routineOf(s: StoredSession, students: Map<string, Student>): Routine {
   if (s.routine) return s.routine;
@@ -98,6 +99,8 @@ export function readableBackup(b: Backup): string {
 export interface MailConfig { host: string; port: number; user: string; pass: string; to: string }
 
 export function mailConfig(env: NodeJS.ProcessEnv = process.env): MailConfig | null {
+  // En staging y en pruebas no se manda correo, aunque alguien cargue las variables por error.
+  if (isTestEnv(env)) return null;
   const user = env.HTC_SMTP_USER?.trim();
   const pass = env.HTC_SMTP_PASS?.replace(/\s+/g, '');
   if (!user || !pass) return null;
@@ -130,6 +133,8 @@ export function isDue(now: { date: string; time: string }, last: AutoStatus | un
 type Send = (cfg: MailConfig, msg: { subject: string; text: string; attachments: Array<{ filename: string; content: Buffer }> }) => Promise<void>;
 
 const smtpSend: Send = async (cfg, msg) => {
+  // Segundo candado: aunque se llegue hasta acá con una configuración armada a mano, no sale nada.
+  if (isTestEnv()) throw new Error('Correo bloqueado: este entorno es de pruebas.');
   const t = nodemailer.createTransport({ host: cfg.host, port: cfg.port, secure: cfg.port === 465, auth: { user: cfg.user, pass: cfg.pass } });
   await t.sendMail({ from: `Autonom · Copia de seguridad <${cfg.user}>`, to: cfg.to, ...msg });
 };
@@ -174,7 +179,7 @@ export const autoStatus = async (repo: TrainingRepository): Promise<AutoStatus |
 export function scheduleBackups(repo: TrainingRepository, everyMs = 30 * 60 * 1000): void {
   const cfg = mailConfig();
   if (!cfg) {
-    console.log('[backup] envío semanal por mail apagado (faltan HTC_SMTP_USER y HTC_SMTP_PASS)');
+    console.log(isTestEnv() ? '[backup] correo bloqueado: entorno de pruebas' : '[backup] envío semanal por mail apagado (faltan HTC_SMTP_USER y HTC_SMTP_PASS)');
     return;
   }
   console.log(`[backup] copia semanal por mail activada: los viernes a ${cfg.to.replace(/^(.).*(@.*)$/, '$1…$2')}`);
