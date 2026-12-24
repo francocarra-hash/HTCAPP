@@ -102,6 +102,8 @@ export interface ExerciseMeta {
   muscles?: MuscleSet | null;
   contacts_per_rep?: number | null;
   applies?: boolean;
+  /** Cuándo validó el profe la clasificación (null = pendiente). */
+  validated_at?: string | null;
 }
 
 export interface Completion {
@@ -906,12 +908,12 @@ const toExecution = (r: any): Execution => ({
   prescribed: r.prescribed, sets: r.sets ?? [], notes: r.notes ?? null, source: r.source, data_quality: r.data_quality,
   version: r.version, created_at: ts(r.created_at)!, updated_at: ts(r.updated_at)!,
 });
-const EXERCISE_COLS = 'key, name, capacity, description, video_url, easier_key, custom, updated_at, pattern, laterality, muscles, contacts_per_rep, applies, purpose';
+const EXERCISE_COLS = 'key, name, capacity, description, video_url, easier_key, custom, updated_at, pattern, laterality, muscles, contacts_per_rep, applies, purpose, validated_at';
 const toExerciseMeta = (x: any): ExerciseMeta => ({
   key: x.key, name: x.name, capacity: x.capacity ?? null, description: x.description ?? null, video_url: x.video_url ?? null,
   easier_key: x.easier_key ?? null, custom: x.custom, updated_at: ts(x.updated_at)!, pattern: x.pattern ?? null,
   laterality: x.laterality ?? null, muscles: x.muscles ?? null, contacts_per_rep: numOrNull(x.contacts_per_rep), applies: x.applies ?? true,
-  purpose: x.purpose ?? null,
+  purpose: x.purpose ?? null, validated_at: ts(x.validated_at),
 });
 const RESPONSE_FIELDS = ['srpe', 'duration_min', 'status', 'fatigue', 'soreness', 'pain', 'pain_area', 'recovery', 'note'] as const;
 const RESPONSE_COLS = `session_id::text AS session_id, student_id::text AS student_id, ${RESPONSE_FIELDS.join(', ')}, source, version, created_at, updated_at`;
@@ -1106,13 +1108,13 @@ export class PgTrainingRepository implements TrainingRepository {
   }
   async upsertExerciseMeta(m: Omit<ExerciseMeta, 'updated_at'>): Promise<ExerciseMeta> {
     const r = await this.pool.query(
-      `INSERT INTO training_exercises (key, name, capacity, description, video_url, custom, easier_key, pattern, laterality, muscles, contacts_per_rep, applies, purpose, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, now())
+      `INSERT INTO training_exercises (key, name, capacity, description, video_url, custom, easier_key, pattern, laterality, muscles, contacts_per_rep, applies, purpose, validated_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, now())
        ON CONFLICT (key) DO UPDATE SET name = $2, capacity = $3, description = $4, video_url = $5, custom = $6, easier_key = $7,
-         pattern = $8, laterality = $9, muscles = $10, contacts_per_rep = $11, applies = $12, purpose = $13, updated_at = now()
+         pattern = $8, laterality = $9, muscles = $10, contacts_per_rep = $11, applies = $12, purpose = $13, validated_at = $14, updated_at = now()
        RETURNING ${EXERCISE_COLS}`,
       [m.key, m.name, m.capacity, m.description, m.video_url, m.custom, m.easier_key ?? null, m.pattern ?? null, m.laterality ?? null,
-        m.muscles ? json(m.muscles) : null, m.contacts_per_rep ?? null, m.applies ?? true, m.purpose ?? null],
+        m.muscles ? json(m.muscles) : null, m.contacts_per_rep ?? null, m.applies ?? true, m.purpose ?? null, m.validated_at ?? null],
     );
     return toExerciseMeta(r.rows[0]);
   }

@@ -79,9 +79,17 @@ const PATTERN_RULES: Array<[string, RegExp]> = [
   ['dominante_rodilla', /\b(squats?|sq|sentadillas?|bulgar\w*|pistol|lunges?|estocadas?|step ?ups?|step ?downs?|wall sit|skater|cossack|knight|leg press|leg extension|horse stance|split)\b/],
 ];
 
+// De respaldo: sólo cuando ninguna regla de arriba coincide (no cambian lo ya clasificado).
+const PATTERN_FALLBACK: Array<[string, RegExp]> = [
+  ['empuje_horizontal', /\b(press de banca|press inclinado|incline press)\b/],
+];
+
 export function suggestPattern(name: string): string | null {
   const n = fold(name);
+  // Un trabajo de bíceps «en banco» no es un press de banca: no lleva patrón de la lista.
+  if (/\bbiceps?\b/.test(n) && !/\b(press|push|rows?|remo|pull)\b/.test(n)) return null;
   for (const [p, re] of PATTERN_RULES) if (re.test(n)) return p;
+  for (const [p, re] of PATTERN_FALLBACK) if (re.test(n)) return p;
   return null;
 }
 
@@ -102,7 +110,17 @@ export function suggestMuscles(name: string, pattern: string | null): MuscleSet 
   if (/\b(calf|gemelos?|soleo|pantorrillas?)\b/.test(n)) return { main: ['pantorrillas'], secondary: [] };
   if (/\b(curl de biceps|biceps curl|bicep)\b/.test(n)) return { main: ['biceps'], secondary: ['antebrazos'] };
   if (/\btriceps?\b/.test(n)) return { main: ['triceps'], secondary: [] };
-  return pattern ? MUSCLES_BY_PATTERN[pattern] ?? null : null;
+  const byPattern = pattern ? MUSCLES_BY_PATTERN[pattern] ?? null : null;
+  if (byPattern) return byPattern;
+  // De respaldo: ejercicios sin patrón de la lista, cuyo nombre deja claro qué trabajan.
+  if (/\b(clam ?shells?)\b/.test(n)) return { main: ['gluteos'], secondary: [] };
+  if (/\b(add(uctor)?|aductor(es)?) slider\b|\b(adductors?|aductores)\b/.test(n)) return { main: ['aductores'], secondary: [] };
+  if (/\bpsoas\b/.test(n)) return { main: ['flexores_cadera'], secondary: [] };
+  if (/\b(hanging (knee|leg) raises?|leg raises?|levantamientos? (de )?piernas?)\b/.test(n)) return { main: ['abdominales'], secondary: ['flexores_cadera'] };
+  if (/\bbiceps?\b/.test(n)) return { main: ['biceps'], secondary: ['antebrazos'] };
+  if (/\b(vuelos? laterales?|lateral raises?)\b/.test(n)) return { main: ['deltoides'], secondary: [] };
+  if (/\b(vuelos? posteriores?|rear delt\w*|reverse fl(y|ies))\b/.test(n)) return { main: ['deltoides'], secondary: ['espalda_alta'] };
+  return null;
 }
 
 /** Lo que el profe dejó guardado en la biblioteca (null = sin definir, se sugiere). */
@@ -113,16 +131,60 @@ export interface StoredClass {
   muscles?: MuscleSet | null;
   contacts_per_rep?: number | null;
   applies?: boolean;
+  /** Cuándo la validó el profe. Con fecha, rige tal cual está guardada: no se le suma ni se le cambia nada. */
+  validated_at?: string | null;
 }
 
-/** Clasificación que rige: lo guardado y, donde falta, lo sugerido por el nombre. */
-export function resolveClass(name: string, stored?: StoredClass | null): Classification & { auto: { capacity: boolean; pattern: boolean; laterality: boolean; muscles: boolean } } {
-  const capacity = stored?.capacity ?? suggestCapacity(name);
+/**
+ * Pista para un ejercicio todavía sin validar: la clasificación que el profe ya validó en
+ * otro ejercicio de la misma familia (una variante: «Push up inclinado» ← «Push up»).
+ * Sólo lo que es del movimiento: si se hace por lado o cuántos contactos tiene cambia entre variantes.
+ */
+export interface ClassHint {
+  /** Nombre del ejercicio validado del que sale la pista. */
+  from: string;
+  capacity: CapacityId | null;
+  pattern: string | null;
+  muscles: MuscleSet | null;
+}
+
+export type Resolved = Classification & {
+  auto: { capacity: boolean; pattern: boolean; laterality: boolean; muscles: boolean };
+  /** Validada por el profe: nada de lo que se ve es una sugerencia. */
+  validated: boolean;
+  /** Si algo salió de un ejercicio validado de la misma familia, cuál. */
+  hint_from: string | null;
+};
+
+/**
+ * Clasificación que rige.
+ *  - Validada por el profe: exactamente lo guardado. Ninguna sugerencia la completa ni la pisa.
+ *  - Pendiente: lo guardado y, donde falta, lo sugerido: primero lo que el profe ya validó en una
+ *    variante del mismo ejercicio, después lo que deja ver el nombre.
+ */
+export function resolveClass(name: string, stored?: StoredClass | null, hint?: ClassHint | null): Resolved {
+  if (stored?.validated_at) {
+    return {
+      capacity: stored.capacity ?? null, pattern: stored.pattern ?? null, laterality: stored.laterality ?? null, muscles: stored.muscles ?? null,
+      contacts_per_rep: stored.contacts_per_rep ?? null, applies: stored.applies ?? true,
+      auto: { capacity: false, pattern: false, laterality: false, muscles: false },
+      validated: true, hint_from: null,
+    };
+  }
+  // La capacidad puede cambiar entre variantes (isométrica, a una pierna, con salto): manda el nombre.
+  const byName = suggestCapacity(name);
+  const capacity = stored?.capacity ?? byName ?? hint?.capacity ?? null;
   // El patrón sólo se sugiere para el trabajo de fuerza y potencia.
   const patterned = capacity === 'fuerza' || capacity === 'potencia';
-  const pattern = stored?.pattern ?? (patterned ? suggestPattern(name) : null);
+  // Patrón y músculos son del movimiento: los de la variante ya validada valen más que una regla por nombre.
+  const pattern = stored?.pattern ?? (patterned ? hint?.pattern ?? suggestPattern(name) : null);
   const laterality = stored?.laterality ?? suggestLaterality(name);
-  const muscles = stored?.muscles ?? (patterned ? suggestMuscles(name, pattern) : null);
+  const muscles = stored?.muscles ?? (patterned ? hint?.muscles ?? suggestMuscles(name, pattern) : null);
+  const used = Boolean(hint) && (
+    (!stored?.capacity && !byName && hint!.capacity != null)
+    || (!stored?.pattern && patterned && hint!.pattern != null)
+    || (!stored?.muscles && patterned && hint!.muscles != null)
+  );
   return {
     capacity, pattern, laterality, muscles,
     contacts_per_rep: stored?.contacts_per_rep ?? null,
@@ -133,7 +195,20 @@ export function resolveClass(name: string, stored?: StoredClass | null): Classif
       laterality: !stored?.laterality && laterality != null,
       muscles: !stored?.muscles && muscles != null,
     },
+    validated: false, hint_from: used ? hint!.from : null,
   };
+}
+
+/**
+ * ¿Le falta algo a la clasificación para contar bien en la carga? Sin capacidad no entra en
+ * ninguna; el trabajo de fuerza necesita además patrón y al menos un músculo principal.
+ * Lo que el profe marcó como «No aplica» no cuenta: no le falta nada.
+ */
+export function isIncomplete(c: Classification): boolean {
+  if (!c.applies) return false;
+  if (!c.capacity) return true;
+  if (c.capacity !== 'fuerza' && c.capacity !== 'potencia') return false;
+  return !c.pattern || !c.muscles?.main.length;
 }
 
 export interface ClassHistory { key: string; valid_until: string; classification: Classification }

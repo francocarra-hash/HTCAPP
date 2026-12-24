@@ -13,13 +13,13 @@ import {
   hashPassword, issueStudentToken, issueToken, loginBlocked, readToken, recordLoginFailure, renewToken, studentMiddleware,
   verifyPassword,
 } from './auth';
-import { CAPACITIES, CapacityId, isCapacity, suggestCapacity } from '../training/capacities';
+import { CAPACITIES, CapacityId, isCapacity } from '../training/capacities';
 import { exerciseName, firstName, fold, parseBody, splitSessions } from '../training/parser';
 import { ProcessSchema } from '../training/process';
 import { buildProgress, ExerciseInfo, exerciseKey, itemKey } from '../training/progress';
 import { exerciseGroups, itemText, Routine, routineFromParsed, RoutineItem, RoutineSchema } from '../training/routine';
 import { localNow, nextSessions, ScheduleSchema } from '../training/schedule';
-import { Charge, Completion, NewSession, RoutinePlan, StoredSession, Student, TrainingRepository } from '../training/repository';
+import { Charge, Completion, ExerciseMeta, NewSession, RoutinePlan, StoredSession, Student, TrainingRepository } from '../training/repository';
 import { endPlan, PLAN_AHEAD_DAYS, addDaysIso, reschedulePlan, syncPlans } from '../training/routineplan';
 import { applyTimer, clampEnd, timerMinutes, timerState } from '../training/timer';
 import { buildTimeStats } from '../training/timestats';
@@ -31,7 +31,8 @@ import {
   dataQuality, Execution, prescribedOf, RecordInput, SessionResponse, Source,
 } from '../training/execution';
 import { buildMonitoring, responseContext, routineDiff } from '../training/monitoring';
-import { classAt, ClassHistory, Classification, MUSCLES, PATTERNS, resolveClass, sameClass, StoredClass } from '../training/classify';
+import { classAt, ClassHistory, Classification, MUSCLES, PATTERNS, sameClass, StoredClass } from '../training/classify';
+import { buildLibrary, classView } from '../training/library';
 import { buildAdvances } from '../training/advances';
 import { buildLines, buildLoad, lineSummary, Load, LoadInput, loadLines, PERIOD_KINDS, PeriodKind } from '../training/load';
 import { doseText, setsFromPlan, trackingOf } from '../training/derive';
@@ -112,6 +113,11 @@ const SessionPatchInput = z.object({
   change_reason: z.string().trim().max(300).nullable().optional(),
 });
 const VideoUrl = z.string().trim().max(500).regex(/^https?:\/\/\S+$/, 'El video tiene que ser un link que empiece con http.');
+/** Músculos de un ejercicio: un mismo músculo no puede ser principal y secundario a la vez. */
+const MusclesInput = z.object({
+  main: z.array(z.string().trim().min(1).max(40)).max(6),
+  secondary: z.array(z.string().trim().min(1).max(40)).max(8).default([]),
+}).refine((m) => !m.main.some((x) => m.secondary.includes(x)), 'Un mismo músculo no puede ser principal y secundario a la vez.');
 const ExerciseInput = z.object({
   name: z.string().trim().min(1).max(140),
   video_url: VideoUrl.nullable().optional().or(z.literal('').transform(() => null)),
@@ -122,14 +128,25 @@ const ExerciseInput = z.object({
   // Carga: patrón principal (uno de la lista o uno propio), lateralidad, músculos y equivalencias.
   pattern: z.string().trim().min(1).max(60).nullable().optional(),
   laterality: z.enum(['bilateral', 'unilateral']).nullable().optional(),
-  muscles: z.object({
-    main: z.array(z.string().trim().min(1).max(40)).max(6),
-    secondary: z.array(z.string().trim().min(1).max(40)).max(8).default([]),
-  }).nullable().optional(),
+  muscles: MusclesInput.nullable().optional(),
   contacts_per_rep: z.number().min(0.5).max(20).nullable().optional(),
   applies: z.boolean().optional(),
   /** Desde cuándo vale un cambio de clasificación: siempre (corrige lo anterior) o desde hoy. */
   scope: z.enum(['siempre', 'desde_hoy']).optional(),
+  /** El profe revisó la clasificación y la confirma: queda validada (no se vuelve a pedir ni se pisa con sugerencias). */
+  validate: z.boolean().optional(),
+});
+/** Ejercicios de una rutina recién guardada, para ver cuáles faltan validar. */
+const ReviewInput = z.object({ routine: RoutineSchema });
+/** Confirmación del profe desde la ventana de revisión: capacidad, patrón y músculos de cada ejercicio. */
+const ValidateInput = z.object({
+  items: z.array(z.object({
+    key: z.string().trim().min(1).max(200),
+    name: z.string().trim().min(1).max(140),
+    capacity: z.string().nullable().refine((v) => v == null || isCapacity(v), 'Capacidad inválida'),
+    pattern: z.string().trim().min(1).max(60).nullable(),
+    muscles: MusclesInput.nullable(),
+  })).min(1).max(200),
 });
 const ProgressInput = z.object({
   checks: z.array(z.string().max(60)).max(400).optional(),
@@ -181,16 +198,27 @@ function handle(fn: (req: Request, res: Response) => Promise<void>) {
 
 // ── biblioteca / capacidades ────────────────────────────────────────────────
 
+/** Patrones y músculos disponibles: los de la lista y los que el profe ya haya creado en la biblioteca. */
+function classOptions(meta: StoredClass[]) {
+  const used = (pick: (m: StoredClass) => Array<string | null | undefined>, base: ReadonlyArray<{ id: string; label: string }>) => {
+    const ids = new Set(base.map((x) => x.id));
+    const extra = [...new Set(meta.flatMap((m) => pick(m)).filter((x): x is string => Boolean(x) && !ids.has(x!)))].sort((a, b) => a.localeCompare(b));
+    return [...base, ...extra.map((x) => ({ id: x, label: x }))];
+  };
+  return {
+    patterns: used((m) => [m.pattern], PATTERNS),
+    muscles: used((m) => [...(m.muscles?.main ?? []), ...(m.muscles?.secondary ?? [])], MUSCLES),
+  };
+}
+
 async function exerciseInfo(repo: TrainingRepository): Promise<ExerciseInfo> {
-  const meta = new Map((await repo.listExerciseMeta()).map((m) => [m.key, m]));
+  const lib = buildLibrary(await repo.listExerciseMeta());
   const hist = new Map<string, ClassHistory[]>();
   for (const h of await repo.listExerciseHistory()) hist.set(h.key, [...(hist.get(h.key) ?? []), h]);
-  const cache = new Map<string, ReturnType<typeof resolveClass>>();
   return (key, name, day) => {
-    const m = meta.get(key);
-    const ck = `${key}|${m ? '' : name}`;
-    let cur = cache.get(ck);
-    if (!cur) { cur = resolveClass(m?.name ?? name, m); cache.set(ck, cur); }
+    const m = lib.meta.get(key);
+    // Validado por el profe: rige lo guardado. Pendiente: lo guardado y, donde falta, lo sugerido.
+    const cur = lib.resolve(key, name);
     // La clasificación que regía ese día (un cambio «desde hoy» no toca lo anterior).
     const c = classAt(cur, hist.get(key), day);
     return {
@@ -742,23 +770,17 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
         }
       }
     }
-    const metaBy = new Map(meta.map((m) => [m.key, m]));
-    const keys = new Set([...agg.keys(), ...metaBy.keys()]);
+    const lib = buildLibrary(meta);
+    const keys = new Set([...agg.keys(), ...lib.meta.keys()]);
     const exercises = [...keys].map((key) => {
       const a = agg.get(key);
-      const m = metaBy.get(key);
+      const m = lib.meta.get(key);
       const top = a ? [...a.names.entries()].sort((x, y) => y[1] - x[1])[0]![0] : '';
       const name = m?.name ?? top.charAt(0).toUpperCase() + top.slice(1);
-      const auto = suggestCapacity(name);
-      const cls = resolveClass(name, m);
       return {
         key, name,
-        capacity: m?.capacity ?? auto,
-        capacity_source: m?.capacity ? 'coach' : auto ? 'auto' : null,
-        pattern: cls.pattern, pattern_source: cls.pattern ? (cls.auto.pattern ? 'auto' : 'coach') : null,
-        laterality: cls.laterality, laterality_source: cls.laterality ? (cls.auto.laterality ? 'auto' : 'coach') : null,
-        muscles: cls.muscles, muscles_source: cls.muscles ? (cls.auto.muscles ? 'auto' : 'coach') : null,
-        contacts_per_rep: cls.contacts_per_rep, applies: cls.applies,
+        ...classView(lib.resolve(key, name)),
+        validated_at: m?.validated_at ?? null,
         description: m?.description ?? null,
         purpose: m?.purpose ?? null,
         video_url: m?.video_url ?? null,
@@ -770,17 +792,78 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
         last_text: a?.last_text || null,
       };
     }).sort((x, y) => y.uses - x.uses || x.name.localeCompare(y.name));
-    // Patrones y músculos: los de la lista y los que el profe haya creado.
-    const used = (pick: (m: StoredClass) => Array<string | null | undefined>, base: ReadonlyArray<{ id: string; label: string }>) => {
-      const ids = new Set(base.map((x) => x.id));
-      const extra = [...new Set(meta.flatMap((m) => pick(m)).filter((x): x is string => Boolean(x) && !ids.has(x!)))].sort((a, b) => a.localeCompare(b));
-      return [...base, ...extra.map((x) => ({ id: x, label: x }))];
-    };
+    // Cuánto de la biblioteca ya revisó el profe: por ejercicios y por lo que de verdad se programa.
+    const sum = (list: typeof exercises) => list.reduce((n, e) => n + e.uses, 0);
+    const validated = exercises.filter((e) => e.validated);
     res.json({
-      exercises, capacities: CAPACITIES,
-      patterns: used((m) => [m.pattern], PATTERNS),
-      muscles: used((m) => [...(m.muscles?.main ?? []), ...(m.muscles?.secondary ?? [])], MUSCLES),
+      exercises, capacities: CAPACITIES, ...classOptions(meta),
+      validation: {
+        total: exercises.length, validated: validated.length, pending: exercises.length - validated.length,
+        incomplete: exercises.filter((e) => e.incomplete).length,
+        uses_total: sum(exercises), uses_validated: sum(validated),
+      },
     });
+  }));
+
+  // Ejercicios de una rutina que el profe todavía no validó, con la clasificación sugerida.
+  router.post('/exercises/review', handle(async (req, res) => {
+    const { routine } = ReviewInput.parse(req.body);
+    const meta = await repo.listExerciseMeta();
+    const lib = buildLibrary(meta);
+    const seen = new Set<string>();
+    const pending: Array<{ key: string; name: string } & ReturnType<typeof classView>> = [];
+    for (const g of exerciseGroups(routine as Routine)) {
+      for (const it of g) {
+        const display = exerciseName(itemText(it));
+        if (!display) continue;
+        const key = itemKey(it);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const m = lib.meta.get(key);
+        const name = m?.name ?? display.charAt(0).toUpperCase() + display.slice(1);
+        const cls = lib.resolve(key, name);
+        // Lo que el profe marcó como «No aplica» no cuenta en la carga: no hay nada que validar.
+        if (cls.validated || !cls.applies) continue;
+        pending.push({ key, name, ...classView(cls) });
+      }
+    }
+    res.json({ pending, total: seen.size, capacities: CAPACITIES, ...classOptions(meta) });
+  }));
+
+  // El profe confirma la clasificación: queda validada y rige para todos los alumnos y todo el historial.
+  router.post('/exercises/validate', handle(async (req, res) => {
+    const { items } = ValidateInput.parse(req.body);
+    const meta = await repo.listExerciseMeta();
+    const lib = buildLibrary(meta);
+    const { patterns, muscles } = classOptions(meta);
+    const okPattern = new Set(patterns.map((x) => x.id));
+    const okMuscle = new Set(muscles.map((x) => x.id));
+    for (const it of items) {
+      const bad = [...(it.muscles?.main ?? []), ...(it.muscles?.secondary ?? [])].find((x) => !okMuscle.has(x));
+      if ((it.pattern && !okPattern.has(it.pattern)) || bad) {
+        fail(res, 400, 'INVALID_INPUT', `«${it.name}»: el patrón y los músculos tienen que ser de la lista de la plataforma.`);
+        return;
+      }
+    }
+    const now = new Date().toISOString();
+    const saved: ExerciseMeta[] = [];
+    for (const it of items) {
+      const prev = lib.meta.get(it.key);
+      // Lo que la ventana no muestra (por lado, contactos, no aplica) queda como estaba.
+      const cur = lib.resolve(it.key, prev?.name ?? it.name);
+      saved.push(await repo.upsertExerciseMeta({
+        key: it.key, name: prev?.name ?? it.name, capacity: (it.capacity as CapacityId | null) ?? null,
+        description: prev?.description ?? null, purpose: prev?.purpose ?? null, video_url: prev?.video_url ?? null,
+        easier_key: prev?.easier_key ?? null, custom: prev?.custom ?? false,
+        pattern: it.pattern, laterality: cur.laterality,
+        muscles: it.muscles && (it.muscles.main.length || it.muscles.secondary.length) ? it.muscles : null,
+        contacts_per_rep: cur.contacts_per_rep, applies: cur.applies,
+        validated_at: prev?.validated_at ?? now,
+      }));
+      // La corrección vale también para lo ya hecho: no queda ninguna versión anterior «hasta tal día».
+      await repo.clearExerciseHistory(it.key);
+    }
+    res.json({ validated: saved.length, exercises: saved });
   }));
 
   router.post('/exercises', handle(async (req, res) => {
@@ -792,13 +875,16 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
       easier_key: input.easier_key && input.easier_key !== key ? input.easier_key : null,
       pattern: input.pattern ?? null, laterality: input.laterality ?? null, muscles: input.muscles ?? null,
       contacts_per_rep: input.contacts_per_rep ?? null, applies: input.applies ?? true,
+      validated_at: input.validate ? new Date().toISOString() : null,
     });
     res.status(201).json({ exercise: saved });
   }));
 
   router.put('/exercises/:key', handle(async (req, res) => {
     const input = ExerciseInput.parse(req.body);
-    const prev = (await repo.listExerciseMeta()).find((m) => m.key === req.params.key);
+    const all = await repo.listExerciseMeta();
+    const lib = buildLibrary(all);
+    const prev = lib.meta.get(req.params.key!);
     const saved = await repo.upsertExerciseMeta({
       key: req.params.key!, name: input.name, capacity: (input.capacity as CapacityId | null | undefined) ?? null,
       description: input.description ?? prev?.description ?? null,
@@ -811,13 +897,15 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
       muscles: input.muscles !== undefined ? input.muscles : prev?.muscles ?? null,
       contacts_per_rep: input.contacts_per_rep !== undefined ? input.contacts_per_rep : prev?.contacts_per_rep ?? null,
       applies: input.applies ?? prev?.applies ?? true,
+      // Validar es para siempre: una edición posterior desde la biblioteca la mantiene validada.
+      validated_at: prev?.validated_at ?? (input.validate ? new Date().toISOString() : null),
     });
     // Un cambio de clasificación «desde hoy» deja guardada la anterior para las sesiones ya hechas;
     // «siempre» corrige también lo anterior.
     const plain = ({ capacity, pattern, laterality, muscles, contacts_per_rep, applies }: Classification): Classification =>
       ({ capacity, pattern, laterality, muscles, contacts_per_rep, applies });
-    const before = plain(resolveClass(prev?.name ?? input.name, prev));
-    const after = plain(resolveClass(saved.name, saved));
+    const before = plain(lib.resolve(req.params.key!, prev?.name ?? input.name));
+    const after = plain(buildLibrary([...all.filter((m) => m.key !== saved.key), saved]).resolve(saved.key, saved.name));
     if (!sameClass(before, after)) {
       const today = localNow().date;
       if (input.scope === 'desde_hoy') {

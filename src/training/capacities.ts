@@ -29,9 +29,16 @@ const RULES: Array<[CapacityId, RegExp]> = [
   ['resistencia', /\b(4x4|intervalos?|bike|bici|remo ergo|run|correr|trote|cardio)\b/],
 ];
 
+// Reglas de respaldo: sólo se miran cuando ninguna de las de arriba coincide, así no cambian
+// lo que ya estaba clasificado.
+const FALLBACK: Array<[CapacityId, RegExp]> = [
+  ['fuerza', /\b(fondos|dips?|biceps?|levantamientos? (de )?piernas?)\b/],
+];
+
 export function suggestCapacity(name: string): CapacityId | null {
   const n = fold(name);
   for (const [cap, re] of RULES) if (re.test(n)) return cap;
+  for (const [cap, re] of FALLBACK) if (re.test(n)) return cap;
   return null;
 }
 
