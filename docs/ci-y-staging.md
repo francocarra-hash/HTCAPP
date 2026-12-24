@@ -170,7 +170,7 @@ En GitHub, *Settings → Branches → Add rule* para `main`: exigir que pasen lo
 
 ## 6. Costos
 
-- **GitHub Actions:** gratis y sin tope de minutos en repositorios públicos (este lo es). Si el repositorio pasara a privado, el plan gratis incluye 2.000 minutos por mes; cada corrida completa usa unos 8 a 10.
+- **GitHub Actions:** gratis y sin tope de minutos en repositorios públicos (este lo es). Si el repositorio pasara a privado, el plan gratis incluye 2.000 minutos por mes; cada corrida completa usa unos 6 (los cuatro trabajos corren a la vez y terminan en un minuto y medio).
 - **Render (plan Free):** sin costo, pero las horas gratis del mes se comparten entre todos los servicios gratis de la misma cuenta. Con dos servicios despiertos todo el día se pueden agotar, y Render suspende los servicios gratis hasta el mes siguiente — **incluida la app real, si también está en el plan gratis**. Para evitarlo: crear el staging en **otra cuenta o espacio de trabajo de Render** (también gratis), que además separa del todo las credenciales. Conviene confirmar los límites vigentes en la página de precios de Render antes de crearlo.
 - **Neon (plan Free):** permite más de un proyecto; el de staging ocupa muy poco. Confirmar el límite de proyectos al crearlo.
 - **Nada de esto contrata un servicio pago.**
