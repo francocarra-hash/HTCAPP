@@ -5,11 +5,11 @@
  * Las frases de los principios son las del canon (language_mapping, registro CLIENT) y de
  * textos que la app ya mostraba; no se redactan acá. Si Nico las cambia, se cambian en esta lista.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { BENEFITS } from './benefits';
 import { BrandLogo, BrandSymbol } from './Brand';
 import { CAP_INFO, CAP_LABEL, CAPACITIES, CapacityId, firstName, Greeting, studentApi, todayIso } from './data';
-import { InstallMode, promptInstall, useInstallMode } from './install';
+import { InstallMode, iosGuide, promptInstall, useInstallMode } from './install';
 import { Icon, Sheet } from './ui';
 
 export interface Principle { id: string; title: string; text: string }
@@ -116,12 +116,33 @@ const WL_WORD: Record<Greeting, string> = { m: 'Bienvenido', f: 'Bienvenida', n:
 export function InstallSteps({ mode }: { mode: InstallMode }) {
   if (mode === 'installed') return <p className="wl-note" data-testid="instalar-listo">{Icon.check} Ya tenés Autonom instalada en este dispositivo.</p>;
   if (mode === 'ios') {
+    const guide = iosGuide();
+    const share = <span className="wl-ico" aria-hidden="true">{Icon.share}</span>;
+    const dots = <span className="wl-dots3" aria-hidden="true">•••</span>;
+    const steps: ReactNode[] = guide === 'safari-menu' ? [
+      <>Tocá {dots} al lado de la barra de direcciones.</>,
+      <>Tocá <b>Compartir</b> {share}.</>,
+      <>Bajá en la lista, elegí <b>Agregar a inicio</b> y confirmá con <b>Agregar</b>.</>,
+    ] : guide === 'safari-share' ? [
+      <>Tocá <b>Compartir</b> {share}, en la barra de abajo.</>,
+      <>Bajá en la lista y elegí <b>Agregar a inicio</b>.</>,
+      <>Confirmá con <b>Agregar</b>.</>,
+    ] : guide === 'chrome' ? [
+      <>Tocá <b>Compartir</b> {share}, arriba, en la barra de direcciones.</>,
+      <>Bajá en la lista y elegí <b>Agregar a inicio</b>.</>,
+      <>Confirmá con <b>Agregar</b>.</>,
+    ] : [
+      <>Abrí <b>autonompractice.com</b> en <b>Safari</b> (desde acá no se puede agregar).</>,
+      <>Tocá {dots} o <b>Compartir</b> {share}.</>,
+      <>Elegí <b>Agregar a inicio</b> y confirmá con <b>Agregar</b>.</>,
+    ];
     return (
-      <ol className="wl-steps" data-testid="instalar-iphone">
-        <li><span className="n">1</span><div>Abrí esta página en <b>Safari</b>.</div></li>
-        <li><span className="n">2</span><div>Tocá <b>Compartir</b> <span className="wl-ico" aria-hidden="true">{Icon.share}</span>, abajo en la pantalla.</div></li>
-        <li><span className="n">3</span><div>Elegí <b>Agregar a inicio</b> y confirmá con <b>Agregar</b>.</div></li>
-      </ol>
+      <>
+        <ol className="wl-steps" data-testid="instalar-iphone" data-guia={guide}>
+          {steps.map((t, k) => <li key={k}><span className="n">{k + 1}</span><div>{t}</div></li>)}
+        </ol>
+        <p className="wl-fine">En iPhone el ícono se agrega desde el navegador: son tres toques y queda para siempre.</p>
+      </>
     );
   }
   if (mode === 'manual') {

@@ -238,6 +238,8 @@
   .bt .wl-steps b { color: var(--ink); font-weight: 650; }
   .bt .wl-ico { display: inline-grid; vertical-align: -4px; color: var(--accent); }
   .bt .wl-ico svg { width: 18px; height: 18px; }
+  .bt .wl-dots3 { display: inline-grid; place-items: center; min-width: 30px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--chip); color: var(--ink); font-size: 11px; letter-spacing: 1px; vertical-align: 2px; }
+  .bt .wl-fine { margin: 16px 0 0; font-size: 13px; line-height: 1.45; color: var(--muted); }
   .bt .wl-note { margin: 20px 0 0; display: flex; align-items: center; gap: 8px; font-size: 15px; color: var(--ink-2); }
   .bt .wl-note svg { width: 18px; height: 18px; color: var(--accent); flex: none; }
   .bt .wl-incard { margin-top: 12px; }

@@ -697,7 +697,7 @@ function CredentialsSheet({ student, password, toast, onClose, invite, email }: 
     <Sheet title="Acceso del alumno" onClose={onClose}>
       {invite?.ok && (
         <p className="invite-note" data-testid="alta-invitacion-ok">
-          Le mandamos a <b>{email}</b> el correo de bienvenida, con el enlace para activar su cuenta y crear su contraseña. El enlace vale 24 horas.
+          Le mandamos a <b>{email}</b> el correo de bienvenida, con el enlace para activar su cuenta y crear su contraseña. El enlace vale 24 horas. Si no lo ve, que mire en correo no deseado.
         </p>
       )}
       {invite && !invite.ok && (

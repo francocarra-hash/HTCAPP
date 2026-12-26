@@ -52,6 +52,22 @@ const isIos = (): boolean => {
   return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 };
 
+/**
+ * En iPhone no hay forma de instalar con un botón (Apple no lo permite a ninguna web):
+ * lo más que se puede es mostrar los pasos exactos del navegador que tiene abierto.
+ *  - 'safari-menu'  Safari desde iOS 26: el botón ⋯ junto a la barra de direcciones y, adentro, Compartir.
+ *  - 'safari-share' Safari anterior (o con las pestañas arriba/abajo): el botón Compartir a la vista.
+ *  - 'chrome'       Chrome en iPhone: Compartir está arriba, en la barra de direcciones.
+ *  - 'other'        Navegador de otra app (Instagram, Gmail…): primero hay que abrirla en Safari.
+ */
+export type IosGuide = 'safari-menu' | 'safari-share' | 'chrome' | 'other';
+export function iosGuide(ua: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): IosGuide {
+  if (/CriOS/.test(ua)) return 'chrome';
+  if (/FxiOS|EdgiOS|OPiOS|GSA\/|FBAN|FBAV|Instagram|Line\/|WhatsApp|LinkedInApp/.test(ua) || !/Safari\//.test(ua)) return 'other';
+  const v = Number(/Version\/(\d+)/.exec(ua)?.[1] ?? 0);
+  return v >= 26 ? 'safari-menu' : 'safari-share';
+}
+
 export function installMode(): InstallMode {
   if (done || standalone()) return 'installed';
   if (saved) return 'prompt';
