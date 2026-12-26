@@ -153,8 +153,8 @@ ${fine(`Tu usuario para ingresar: <b class="ink2" style="color:${C.ink2};">${esc
 ${altLink(d.link)}
 </td></tr></table>
 <p class="ink2" style="margin:34px 0 10px 0;font-family:${FONT};font-size:16px;line-height:26px;color:${C.ink2};">Nos vemos en la práctica.</p>
-<img class="only-light" src="${img('firma.png')}" width="150" height="38" alt="Nico Carra" style="display:block;width:150px;height:auto;">
-<!--[if !mso]><!--><img class="only-dark" src="${img('firma-oscuro.png')}" width="150" height="38" alt="Nico Carra" style="display:none;width:150px;height:auto;"><!--<![endif]-->`;
+<img class="only-light" src="${img('firma.png')}" width="150" height="26" alt="Nico Carra" style="display:block;width:150px;height:auto;">
+<!--[if !mso]><!--><img class="only-dark" src="${img('firma-oscuro.png')}" width="150" height="26" alt="Nico Carra" style="display:none;width:150px;height:auto;"><!--<![endif]-->`;
 
   const text = [
     'AUTONOM', 'by Nico Carra', '', 'Educación física personalizada', '',
