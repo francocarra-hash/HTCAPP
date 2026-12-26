@@ -30,6 +30,9 @@ import { InMemoryTrainingRepository, PgTrainingRepository, TrainingRepository } 
 import { appEnv, isTestEnv } from './env';
 import { assertStagingDatabase } from './staging/guard';
 import { createStagingRouter } from './staging/router';
+import { InMemoryAccessRepository, PgAccessRepository, useAccess } from './access/repository';
+import { mailerOf } from './access/service';
+import { createCoachAccessRouter, createPublicAccessRouter, createStudentAccessRouter } from './api/router-access';
 
 const CANONICAL_DIR = process.env.HTC_CANONICAL_DIR ?? path.join(__dirname, '..', 'canonical');
 const WEB_DIST = path.join(__dirname, '..', 'web', 'dist');
@@ -113,7 +116,14 @@ export async function createServer(): Promise<Server> {
   // Alumnos y sesiones de entrenamiento. Login con rol (coach / alumno) antes que
   // el router v2, que tiene su propio /login de un solo usuario.
   const trainingRepo = pool ? new PgTrainingRepository(pool) : new InMemoryTrainingRepository();
+  // Acceso de los alumnos (invitación, activación, recuperación, suspensión): se registra antes
+  // de armar las rutas, porque el login y las rutas del alumno consultan el estado de cada acceso.
+  const accessRepo = pool ? new PgAccessRepository(pool) : new InMemoryAccessRepository(trainingRepo);
+  useAccess(trainingRepo, accessRepo);
+  registerBackupSection('acceso', () => accessRepo.dump());
+  console.log(`[correo] ${{ resend: 'envío a alumnos ACTIVADO (Resend)', capture: 'entorno de pruebas: los correos no salen, quedan en la bandeja de pruebas', off: 'envío a alumnos apagado (falta RESEND_API_KEY)' }[mailerOf(trainingRepo).mode]}`);
   app.use('/api', createAuthRouter(trainingRepo));
+  app.use('/api/acceso', createPublicAccessRouter(trainingRepo));
   // Reinicio de datos ficticios: la ruta ni siquiera existe fuera de staging/test.
   if (isTestEnv() && pool) app.use('/api/staging', createStagingRouter(pool));
   // Wellness va antes: sus rutas viven debajo de /api/training y /api/me.
@@ -126,6 +136,8 @@ export async function createServer(): Promise<Server> {
   registerBackupSection('evaluaciones', () => evalRepo.dump());
   app.use('/api/training/evals', createCoachEvalRouter(trainingRepo, evalRepo, healthCatalog));
   app.use('/api/me/evals', createStudentEvalRouter(trainingRepo, evalRepo));
+  app.use('/api/training/access', createCoachAccessRouter(trainingRepo));
+  app.use('/api/me/acceso', createStudentAccessRouter(trainingRepo));
   app.use('/api/training', createTrainingRouter(trainingRepo));
   app.use('/api/me', createStudentRouter(trainingRepo));
   app.use('/api/social', createSocialRouter(trainingRepo));

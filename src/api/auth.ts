@@ -21,6 +21,8 @@ export interface TokenPayload {
   /** Id del alumno (sólo en tokens de alumno). */
   sid?: string;
   exp: number;
+  /** Cuándo se emitió (ms). Los tokens anteriores a este campo no lo traen. */
+  iat?: number;
   jti: string;
 }
 
@@ -55,11 +57,13 @@ function sign(payload: TokenPayload): string {
 }
 
 export function issueToken(): string {
-  return sign({ sub: 'coach', exp: Date.now() + TOKEN_TTL_MS, jti: randomBytes(8).toString('hex') });
+  const now = Date.now();
+  return sign({ sub: 'coach', exp: now + TOKEN_TTL_MS, iat: now, jti: randomBytes(8).toString('hex') });
 }
 
 export function issueStudentToken(studentId: string): string {
-  return sign({ sub: 'student', sid: studentId, exp: Date.now() + STUDENT_TTL_MS, jti: randomBytes(8).toString('hex') });
+  const now = Date.now();
+  return sign({ sub: 'student', sid: studentId, exp: now + STUDENT_TTL_MS, iat: now, jti: randomBytes(8).toString('hex') });
 }
 
 /** Payload de un token válido y vigente; null si la firma no cierra o venció. */

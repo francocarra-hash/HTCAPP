@@ -6,7 +6,7 @@
  */
 import { Request, Response, Router } from 'express';
 import { z, ZodError } from 'zod';
-import { anyUserMiddleware } from './auth';
+import { anyUserGuard } from '../access/service';
 import { TrainingRepository } from '../training/repository';
 
 const COACH = 'coach';
@@ -36,7 +36,7 @@ const MessageInput = z.object({ body: z.string().trim().min(1, 'El mensaje está
 
 export function createSocialRouter(repo: TrainingRepository): Router {
   const router = Router();
-  router.use(anyUserMiddleware);
+  router.use(anyUserGuard(repo));
 
   const me = (res: Response): string => (res.locals.role === 'student' ? (res.locals.studentId as string) : COACH);
   /** El profe edita cualquier foto; el alumno, sólo la suya. */

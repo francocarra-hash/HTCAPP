@@ -10,9 +10,12 @@ import { Request, Response, Router } from 'express';
 import { z, ZodError } from 'zod';
 import {
   authEnabled, authMiddleware, bearer, checkPassword, clearLoginFailures, coachUsername, generatePassword,
-  hashPassword, issueStudentToken, issueToken, loginBlocked, readToken, recordLoginFailure, renewToken, studentMiddleware,
+  hashPassword, issueStudentToken, issueToken, loginBlocked, readToken, recordLoginFailure, renewToken,
   verifyPassword,
 } from './auth';
+import { accessOf } from '../access/repository';
+import { accessView, InviteResult, noteLogin, sendInvite, sessionAllowed, studentGuard, update as updateAccess } from '../access/service';
+import { resolveGreeting } from '../access/greeting';
 import { CAPACITIES, CapacityId, isCapacity } from '../training/capacities';
 import { exerciseName, firstName, fold, parseBody, splitSessions } from '../training/parser';
 import { ProcessSchema } from '../training/process';
@@ -70,6 +73,15 @@ const StudentInput = z.object({
   sex: opt(Sex),
   goal: opt(z.string().trim().max(500)),
   notes: opt(z.string().trim().max(10_000)),
+});
+export const EMAIL = z.string().trim().toLowerCase().email('Ese correo no parece válido.').max(254);
+export const GREETING = z.enum(['m', 'f', 'n']);
+/** Alta: además de los datos del alumno, su correo y si se le manda la bienvenida. */
+const StudentCreateInput = StudentInput.extend({
+  email: opt(EMAIL),
+  greeting: opt(GREETING),
+  /** Mandar el correo de bienvenida y activación al crear. */
+  invite: z.boolean().optional(),
 });
 const StudentPatchInput = StudentInput.omit({ password: true }).partial().extend({
   schedule: ScheduleSchema.nullable().optional(),
@@ -564,13 +576,26 @@ export function createAuthRouter(repo: TrainingRepository): Router {
       res.json({ token: issueToken(), auth_enabled: true, role: 'coach' });
       return;
     }
-    const found = await repo.findByUsername(user);
+    // El alumno entra con su usuario o con su correo.
+    const access = accessOf(repo);
+    let found = await repo.findByUsername(user);
+    if (!found && user.includes('@')) {
+      const byMail = await access.findByEmail(user);
+      const hash = byMail && (await repo.getPasswordHash(byMail.student_id));
+      if (byMail && hash) found = { id: byMail.student_id, password_hash: hash };
+    }
     if (!found || !password || !checkPassword(password, found.password_hash)) {
       recordLoginFailure(key);
       fail(res, 401, 'INVALID_CREDENTIALS', 'Usuario o contraseña incorrectos.');
       return;
     }
     clearLoginFailures(key);
+    // Recién con la contraseña correcta se dice que el acceso está suspendido: no revela nada a quien prueba usuarios.
+    if ((await access.get(found.id)).suspended_at) {
+      fail(res, 403, 'ACCESS_SUSPENDED', 'Tu acceso está suspendido. Hablá con tu profe.');
+      return;
+    }
+    await noteLogin(access, found.id);
     const student = await repo.getStudent(found.id);
     res.json({ token: issueStudentToken(found.id), auth_enabled: authEnabled(), role: 'student', name: student?.name });
   }));
@@ -584,6 +609,13 @@ export function createAuthRouter(repo: TrainingRepository): Router {
         fail(res, 401, 'UNAUTHORIZED', 'El alumno ya no existe.');
         return;
       }
+      // Acceso suspendido, o sesión anterior a un cambio de contraseña: hay que volver a entrar.
+      if (!(await sessionAllowed(accessOf(repo), p))) {
+        fail(res, 401, 'UNAUTHORIZED', 'Login required.');
+        return;
+      }
+      // Abrir la app con la sesión ya iniciada también cuenta como ingreso (a lo sumo una vez por hora).
+      await noteLogin(accessOf(repo), s.id, { minGapMs: 3_600_000 });
       res.json({ role: 'student', auth_enabled: authEnabled(), student: { id: s.id, name: s.name }, token: renewToken(p) });
       return;
     }
@@ -636,7 +668,16 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
   }));
 
   router.post('/students', handle(async (req, res) => {
-    const input = StudentInput.parse(req.body);
+    const input = StudentCreateInput.parse(req.body);
+    const access = accessOf(repo);
+    if (input.invite && !input.email) {
+      fail(res, 400, 'EMAIL_REQUIRED', 'Para mandar la bienvenida hace falta el correo del alumno.');
+      return;
+    }
+    if (input.email && (await access.findByEmail(input.email))) {
+      fail(res, 409, 'EMAIL_TAKEN', 'Ese correo ya lo usa otro alumno.');
+      return;
+    }
     let username = input.username ?? slugUsername(input.name);
     if (username === coachUsername()) {
       fail(res, 409, 'USERNAME_TAKEN', 'Ese usuario está reservado para el profe.');
@@ -652,7 +693,16 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
       name: input.name, username, password_hash: hashPassword(password),
       age: input.age ?? null, sex: input.sex ?? null, goal: input.goal ?? null, notes: input.notes ?? null,
     });
-    res.status(201).json({ student, password });
+    // El alumno queda creado pase lo que pase con el correo: si el envío falla, el profe lo ve y reintenta.
+    let invite: InviteResult | null = null;
+    try {
+      await updateAccess(access, student.id, { email: input.email ?? null, greeting: input.greeting ?? null });
+      if (input.invite) invite = await sendInvite(repo, student);
+    } catch (e) {
+      console.error('[acceso] el alumno se creó, pero falló el alta de su acceso:', e instanceof Error ? e.message : e);
+      invite = input.invite ? { ok: false, status: 'failed', error: 'El alumno se creó, pero no se pudo mandar la invitación. Reintentá desde su perfil.' } : null;
+    }
+    res.status(201).json({ student, password, invite, access: accessView(await access.get(student.id), student) });
   }));
 
   router.get('/students/:id', handle(async (req, res) => {
@@ -736,6 +786,10 @@ export function createTrainingRouter(repo: TrainingRepository): Router {
     }
     const password = given ?? generatePassword(firstName(student.name));
     await repo.setPasswordHash(student.id, hashPassword(password));
+    // La contraseña anterior deja de servir: también las sesiones abiertas con ella y los enlaces pendientes.
+    const access = accessOf(repo);
+    await access.revokeTokens(student.id);
+    await updateAccess(access, student.id, { sessions_from: new Date().toISOString() });
     res.json({ username: student.username, password });
   }));
 
@@ -1612,7 +1666,7 @@ function studentLoad(load: Load) {
 
 export function createStudentRouter(repo: TrainingRepository): Router {
   const router = Router();
-  router.use(studentMiddleware);
+  router.use(studentGuard(repo));
 
   const me = async (res: Response): Promise<Student | undefined> => {
     const student = await repo.getStudent(res.locals.studentId as string);
@@ -1642,8 +1696,11 @@ export function createStudentRouter(repo: TrainingRepository): Router {
     ]);
     // Su WhatsApp sí lo ve (lo puede editar); el resto de los honorarios, no. La modalidad sólo dice cómo es la clase.
     const today = localNow().date;
+    const acc = await accessOf(repo).get(student.id);
     res.json({
       ...profile, reports: await repo.listReports(student.id), phone: student.billing?.telefono ?? null,
+      // Primer ingreso: la bienvenida se muestra una sola vez, en cualquier dispositivo.
+      welcome: { pending: !acc.welcomed_at, legacy: acc.legacy, greeting: resolveGreeting(acc.greeting, student.sex, student.name) },
       modality: student.billing?.modalidad ?? null, recorded_ids: [...recorded], void_ids: [...voided],
       // Calendario: las programaciones vigentes (para las fechas que todavía no tienen su sesión generada).
       plans: await planViews(repo, student.id), plans_through: addDaysIso(today, PLAN_AHEAD_DAYS),

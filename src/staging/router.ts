@@ -4,6 +4,7 @@
  *
  *   GET  /api/staging/status  → qué escenario está cargado y qué cuentas ficticias hay.
  *   POST /api/staging/reset   → borra todo y vuelve a cargar el escenario ficticio.
+ *   GET  /api/staging/correos → los correos que la app «mandó» acá (no salen: quedan en esta bandeja).
  *
  * Las dos piden el token del profe de ESTE entorno (su contraseña es propia de staging).
  */
@@ -13,6 +14,7 @@ import { bearer, readToken } from '../api/auth';
 import { appEnv } from '../env';
 import { markerInfo, StagingGuardError } from './guard';
 import { resetAndSeed, scenarioAccounts, SCENARIO } from './seed';
+import { capturedMail } from '../mail/mailer';
 
 let running = false;
 
@@ -28,6 +30,11 @@ export function createStagingRouter(pool: Pool): Router {
     Promise.all([markerInfo(pool), scenarioAccounts(pool)])
       .then(([marker, accounts]) => res.json({ env: appEnv(), scenario: SCENARIO, marker, accounts }))
       .catch((e: Error) => res.status(500).json({ error: 'STATUS_FAILED', message: e.message }));
+  });
+
+  // La bandeja de pruebas: para revisar el diseño de los correos y seguir sus enlaces sin mandar nada.
+  router.get('/correos', (_req, res) => {
+    res.json({ mail: capturedMail().map((m) => ({ at: m.at, kind: m.kind, to: m.to, subject: m.subject, text: m.text, html: m.html })) });
   });
 
   router.post('/reset', (req, res) => {

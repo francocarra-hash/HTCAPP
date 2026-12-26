@@ -9,7 +9,8 @@
 import { randomUUID } from 'crypto';
 import { Request, Response, Router } from 'express';
 import { ZodError } from 'zod';
-import { authMiddleware, studentMiddleware } from './auth';
+import { authMiddleware } from './auth';
+import { studentGuard } from '../access/service';
 import { TrainingRepository } from '../training/repository';
 import { localNow } from '../training/schedule';
 import { CompiledV3 } from '../v3/canonical';
@@ -368,7 +369,7 @@ export function createCoachEvalRouter(repo: TrainingRepository, evals: EvalRepos
 
 export function createStudentEvalRouter(repo: TrainingRepository, evals: EvalRepository): Router {
   const router = Router();
-  router.use(studentMiddleware);
+  router.use(studentGuard(repo));
   router.get('/', handle(async (_req, res) => {
     const student = await repo.getStudent(res.locals.studentId as string);
     if (!student) { fail(res, 401, 'UNAUTHORIZED', 'El alumno ya no existe.'); return; }

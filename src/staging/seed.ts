@@ -630,6 +630,12 @@ async function ajustarFechas(ctx: Ctx): Promise<void> {
   await q(`UPDATE training_completions SET coach_feedback_at = completed_at + interval '3 hours' WHERE coach_feedback_at IS NOT NULL`);
   // Los alumnos entrenan hace meses; la recién llegada, desde antes de ayer.
   await q(`UPDATE training_students SET created_at = now() - CASE WHEN username = 'demo.ines' THEN interval '2 days' ELSE interval '120 days' END`);
+  // Acceso: todos entran hace meses y ya vieron la bienvenida; la recién llegada todavía no entró nunca.
+  await q(
+    `INSERT INTO training_student_access (student_id, activated_at, welcomed_at, last_login_at)
+     SELECT id, now() - interval '119 days', now() - interval '119 days', now() - interval '1 day' FROM training_students WHERE username <> 'demo.ines'
+     ON CONFLICT (student_id) DO UPDATE SET activated_at = EXCLUDED.activated_at, welcomed_at = EXCLUDED.welcomed_at, last_login_at = EXCLUDED.last_login_at`,
+  );
   await q(`UPDATE training_payments SET created_at = ((paid_on + time '10:00') AT TIME ZONE $1)`, [tz]);
   for (const m of MENSAJES) await q(`UPDATE training_messages SET created_at = now() - ($2 || ' days')::interval WHERE body = $1`, [m.body, String(m.dias)]);
 }
