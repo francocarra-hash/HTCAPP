@@ -8,7 +8,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BENEFITS } from './benefits';
 import { BrandLogo, BrandSymbol } from './Brand';
-import { CAP_INFO, CAP_LABEL, CAPACITIES, CapacityId, firstName, todayIso } from './data';
+import { CAP_INFO, CAP_LABEL, CAPACITIES, CapacityId, firstName, Greeting, studentApi, todayIso } from './data';
+import { InstallMode, promptInstall, useInstallMode } from './install';
 import { Icon, Sheet } from './ui';
 
 export interface Principle { id: string; title: string; text: string }
@@ -97,16 +98,70 @@ export function CapSheet({ id, count, onClose }: { id: CapacityId; count?: numbe
 // ── bienvenida (una sola vez por dispositivo) ───────────────────────────────
 
 const SEEN_KEY = 'autonom-bienvenida';
+/** Marca anterior a las invitaciones: «en este dispositivo ya se vio la bienvenida». */
 export function welcomeSeen(): boolean {
   try { return localStorage.getItem(SEEN_KEY) === '1'; } catch { return true; }
 }
+/** Este alumno ya la terminó en este dispositivo (por si el aviso al servidor no llegó). */
+export function welcomeDoneHere(studentId: string): boolean {
+  try { return localStorage.getItem(`${SEEN_KEY}:${studentId}`) === '1'; } catch { return false; }
+}
+function markWelcome(studentId: string): void {
+  try { localStorage.setItem(SEEN_KEY, '1'); localStorage.setItem(`${SEEN_KEY}:${studentId}`, '1'); } catch { /* se vuelve a mostrar */ }
+}
 
-export function Welcome({ name, onDone }: { name: string; onDone: () => void }) {
+const WL_WORD: Record<Greeting, string> = { m: 'Bienvenido', f: 'Bienvenida', n: 'Te damos la bienvenida' };
+
+/** Último paso de la bienvenida (y tarjeta del Perfil): dejar Autonom en la pantalla de inicio. */
+export function InstallSteps({ mode }: { mode: InstallMode }) {
+  if (mode === 'installed') return <p className="wl-note" data-testid="instalar-listo">{Icon.check} Ya tenés Autonom instalada en este dispositivo.</p>;
+  if (mode === 'ios') {
+    return (
+      <ol className="wl-steps" data-testid="instalar-iphone">
+        <li><span className="n">1</span><div>Abrí esta página en <b>Safari</b>.</div></li>
+        <li><span className="n">2</span><div>Tocá <b>Compartir</b> <span className="wl-ico" aria-hidden="true">{Icon.share}</span>, abajo en la pantalla.</div></li>
+        <li><span className="n">3</span><div>Elegí <b>Agregar a inicio</b> y confirmá con <b>Agregar</b>.</div></li>
+      </ol>
+    );
+  }
+  if (mode === 'manual') {
+    return (
+      <ol className="wl-steps" data-testid="instalar-manual">
+        <li><span className="n">1</span><div>Abrí el menú del navegador <b>(⋮)</b>.</div></li>
+        <li><span className="n">2</span><div>Elegí <b>Instalar app</b> o <b>Agregar a la pantalla principal</b>.</div></li>
+      </ol>
+    );
+  }
+  return null;
+}
+
+/** Botón «Agregar Autonom»: donde el navegador lo permite, la instala con un toque. */
+export function InstallButton({ mode, onResult, className = 'btn wide' }: { mode: InstallMode; onResult?: (ok: boolean) => void; className?: string }) {
+  const [busy, setBusy] = useState(false);
+  if (mode !== 'prompt') return null;
+  return (
+    <button className={className} data-testid="instalar-boton" disabled={busy} onClick={async () => {
+      setBusy(true);
+      try { onResult?.(await promptInstall()); } finally { setBusy(false); }
+    }}>
+      {Icon.plus} Agregar Autonom
+    </button>
+  );
+}
+
+export function Welcome({ name, greeting, studentId, onDone }: { name: string; greeting: Greeting; studentId: string; onDone: () => void }) {
   const [step, setStep] = useState(0);
   const [dir, setDir] = useState(1);
   const startX = useRef<number | null>(null);
+  const mode = useInstallMode();
   const LAST = 2;
-  const finish = () => { try { localStorage.setItem(SEEN_KEY, '1'); } catch { /* se vuelve a mostrar */ } onDone(); };
+  const first = firstName(name);
+  const finish = () => {
+    markWelcome(studentId);
+    // Queda guardado en su cuenta: no vuelve a aparecer en ningún dispositivo.
+    studentApi.welcomeDone().catch(() => undefined);
+    onDone();
+  };
   const go = (to: number) => {
     if (to < 0 || to === step) return;
     if (to > LAST) { finish(); return; }
@@ -118,39 +173,27 @@ export function Welcome({ name, onDone }: { name: string; onDone: () => void }) 
     document.body.style.overflow = 'hidden';
     return () => { document.body.style.overflow = prev; };
   }, []);
-  const three = [PRINCIPLES[1]!, PRINCIPLES[4]!, PRINCIPLES[6]!];
   return (
-    <div className="bt welcome" role="dialog" aria-modal="true" aria-label="Bienvenida"
+    <div className="bt welcome" role="dialog" aria-modal="true" aria-label="Bienvenida" data-testid="bienvenida" data-paso={step + 1}
       onPointerDown={(e) => { startX.current = e.clientX; }}
       onPointerUp={(e) => {
         const x0 = startX.current; startX.current = null;
         if (x0 == null) return;
         const dx = e.clientX - x0;
-        if (Math.abs(dx) > 56) go(step + (dx < 0 ? 1 : -1));
+        if (Math.abs(dx) > 56) go(Math.min(LAST, step + (dx < 0 ? 1 : -1)));
       }}>
-      <button className="btn ghost wl-skip" onClick={finish}>Saltar</button>
+      <button className="btn ghost wl-skip" data-testid="bienvenida-saltar" onClick={finish}>Saltar</button>
       <div className="wl-stage" key={step} style={{ ['--dx' as string]: `${dir * 28}px` }}>
         {step === 0 && (
           <>
             <BrandLogo className="wl-logo" />
-            <h1>Hola, {firstName(name)}.</h1>
-            <p className="wl-lead">Tu cuerpo, en constante desarrollo.</p>
+            <h1 className="wl-hi" data-testid="bienvenida-titulo">{WL_WORD[greeting]}{first ? `, ${first}` : ''}.</h1>
+            <p className="wl-lead">Tu proceso comienza acá.</p>
+            <p className="wl-body">Este es tu espacio de práctica, aprendizaje y desarrollo físico.</p>
+            <p className="wl-body">Vamos a construir juntos un proceso que se adapte a vos y evolucione con vos.</p>
           </>
         )}
         {step === 1 && (
-          <>
-            <span className="wl-k">Cómo trabajamos</span>
-            <ol className="prin-list">
-              {three.map((p, i) => (
-                <li key={p.id} style={{ ['--i' as string]: i }}>
-                  <span className="n">{pad(i + 1)}</span>
-                  <div><b>{p.title}</b><p>{p.text}</p></div>
-                </li>
-              ))}
-            </ol>
-          </>
-        )}
-        {step === 2 && (
           <>
             <span className="wl-k">Tu app</span>
             <ul className="wl-how">
@@ -160,6 +203,17 @@ export function Welcome({ name, onDone }: { name: string; onDone: () => void }) 
             </ul>
           </>
         )}
+        {step === 2 && (
+          <>
+            <span className="wl-app" aria-hidden="true"><BrandSymbol /></span>
+            <span className="wl-k">Agregá Autonom a tu pantalla de inicio</span>
+            <p className="wl-body" style={{ marginTop: 0 }}>
+              {mode === 'installed' ? 'Así la abrís con un toque, como cualquier app.' : 'Queda con su ícono, como cualquier app: la abrís con un toque y sin buscar el link.'}
+            </p>
+            <InstallButton mode={mode} className="btn wide wl-install" />
+            <InstallSteps mode={mode} />
+          </>
+        )}
       </div>
       <div className="wl-foot">
         <div className="wl-dots" role="tablist" aria-label="Paso">
@@ -167,7 +221,7 @@ export function Welcome({ name, onDone }: { name: string; onDone: () => void }) 
             <button key={i} role="tab" aria-selected={i === step} aria-label={`Paso ${i + 1} de 3`} onClick={() => go(i)} />
           ))}
         </div>
-        <button className="btn primary wide" onClick={() => go(step + 1)}>{step === LAST ? 'Empezar' : 'Seguir'}</button>
+        <button className="btn primary wide" data-testid="bienvenida-seguir" onClick={() => go(step + 1)}>{step === LAST ? 'Comenzar' : 'Seguir'}</button>
       </div>
     </div>
   );

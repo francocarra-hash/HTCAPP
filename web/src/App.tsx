@@ -1,6 +1,7 @@
 import { Component, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { api, clearToken, getToken, Role, setToken, setUnauthorizedHandler } from './api';
 import Login from './Login';
+import Activate, { AccessLink, linkFromLocation } from './Activate';
 import CoachApp from './app/CoachApp';
 import StudentApp from './app/StudentApp';
 import { setRoleDefault } from './app/theme';
@@ -9,13 +10,19 @@ import { BrandSymbol } from './app/Brand';
 
 type State =
   | { kind: 'loading' }
-  | { kind: 'login' }
+  | { kind: 'login'; forgot?: boolean }
+  /** Llegó por el enlace de un correo: activar la cuenta o poner una contraseña nueva. */
+  | { kind: 'link'; link: AccessLink }
   | { kind: 'coach'; authEnabled: boolean }
   | { kind: 'student' };
 
 /** Entrada única: el rol del token decide si se abre el panel del profe o la app del alumno. */
 export default function App() {
-  const [state, setState] = useState<State>({ kind: 'loading' });
+  const [state, setState] = useState<State>(() => {
+    const link = linkFromLocation();
+    return link ? { kind: 'link', link } : { kind: 'loading' };
+  });
+  const onLink = state.kind === 'link';
 
   const bootstrap = useCallback(() => {
     api.session()
@@ -42,9 +49,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    setUnauthorizedHandler(() => setState({ kind: 'login' }));
-    bootstrap();
-  }, [bootstrap]);
+    setUnauthorizedHandler(() => setState((s) => (s.kind === 'link' ? s : { kind: 'login' })));
+    // Con un enlace del correo no se abre la sesión que hubiera en el dispositivo: primero la contraseña.
+    if (!onLink) bootstrap();
+  }, [bootstrap, onLink]);
 
   // Mientras no elijan con el botón de día/noche: el panel del profe arranca claro
   // y el alumno (y la entrada) siguen el tema del teléfono.
@@ -66,7 +74,12 @@ export default function App() {
   return (
     <>
       <Guard>
-        {state.kind === 'login' ? <Login onDone={(_role: Role) => bootstrap()} />
+        {state.kind === 'link' ? (
+          <Activate link={state.link}
+            onDone={() => { setState({ kind: 'loading' }); bootstrap(); }}
+            onLogin={(forgot) => { window.history.replaceState(null, '', '/'); clearToken(); setState({ kind: 'login', forgot }); }} />
+        )
+          : state.kind === 'login' ? <Login forgot={state.forgot} onDone={(_role: Role) => bootstrap()} />
           : state.kind === 'student' ? <StudentApp onLogout={logout} />
           : <CoachApp onLogout={logout} authEnabled={state.authEnabled} />}
       </Guard>

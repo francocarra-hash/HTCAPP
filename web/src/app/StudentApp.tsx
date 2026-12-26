@@ -4,7 +4,8 @@ import {
   Advances, CAP_LABEL, CapacityId, Completion, evalApi, EvalAdvance, firstName, localDateOf, longDate, Occurrence, ProcessPhase, Profile, RoutinePlan, Session,
   StudentCycle, studentApi, syncClock, TimerAction, timerState, todayIso, whenLabel, cap,
 } from './data';
-import { CapSheet, MethodSheet, Welcome, welcomeSeen } from './Method';
+import { CapSheet, InstallButton, InstallSteps, MethodSheet, Welcome, welcomeDoneHere, welcomeSeen } from './Method';
+import { useInstallMode } from './install';
 import { ProgSection, StudentProgressV2 } from './Progreso';
 import { HistoryList, RoutineBlocks, RoutinePlayer } from './RoutineView';
 import { Clock, isDone, mainState, routineTitle, TodayHome } from './Today';
@@ -95,7 +96,8 @@ function StudentHome({ onLogout }: { onLogout: () => void }) {
   const [recording, setRecording] = useState<Session | null>(null);
   const [method, setMethod] = useState(false);
   const [capOpen, setCapOpen] = useState<CapacityId | null>(null);
-  const [welcome, setWelcome] = useState(() => !welcomeSeen());
+  // La bienvenida: se decide cuando llega el perfil (lo guarda su cuenta, no el dispositivo).
+  const [welcome, setWelcome] = useState<boolean | null>(null);
   // Hoy: la rutina se abre desde la tarjeta principal. Progreso: qué apartado está desplegado.
   const [routineId, setRoutineId] = useState<string | null>(null);
   const [section, setSection] = useState<ProgSection | null>(null);
@@ -114,7 +116,20 @@ function StudentHome({ onLogout }: { onLogout: () => void }) {
   const coachName = useMemo(() => [...byId.values()].find((p) => p.coach)?.name ?? null, [byId]);
 
   const load = useCallback(() => {
-    studentApi.me().then((p) => { syncClock(p.now); setProfile(p); }).catch((e: Error) => setError(e.message));
+    studentApi.me().then((p) => {
+      syncClock(p.now);
+      setProfile(p);
+      setWelcome((w) => {
+        if (w !== null) return w;
+        const wl = p.welcome;
+        if (!wl?.pending) return false;
+        // Ya la terminó en este dispositivo y el aviso no llegó: se reintenta, sin volver a mostrarla.
+        if (welcomeDoneHere(p.student.id)) { studentApi.welcomeDone().catch(() => undefined); return false; }
+        // Quien ya usaba la app antes de las invitaciones la vio con la marca vieja del dispositivo.
+        if (wl.legacy && welcomeSeen()) { studentApi.welcomeDone().catch(() => undefined); return false; }
+        return true;
+      });
+    }).catch((e: Error) => setError(e.message));
     studentApi.advances().then(setAdvances).catch(() => undefined);
     evalApi.mine().then((r) => { setCycles(r.cycles); setEvalAdv(r.advances ?? []); }).catch(() => setCycles([]));
     setVersion((v) => v + 1);
@@ -252,7 +267,9 @@ function StudentHome({ onLogout }: { onLogout: () => void }) {
       )}
       {method && <MethodSheet onClose={() => setMethod(false)} onCapacity={setCapOpen} />}
       {capOpen && <CapSheet id={capOpen} onClose={() => setCapOpen(null)} />}
-      {welcome && profile && <Welcome name={profile.student.name} onDone={() => setWelcome(false)} />}
+      {welcome && profile && (
+        <Welcome name={profile.student.name} studentId={profile.student.id} greeting={profile.welcome?.greeting ?? 'n'} onDone={() => setWelcome(false)} />
+      )}
       <TabBar tabs={TABS} current={tab} onChange={go} />
       {toast}
     </div>
@@ -287,6 +304,22 @@ export function ProcessTimeline({ phases }: { phases: ProcessPhase[] }) {
         </li>
       ))}
     </ol>
+  );
+}
+
+/** Perfil: dejar Autonom en la pantalla de inicio (si todavía no está instalada). */
+function InstallCard({ toast }: { toast: (m: string) => void }) {
+  const mode = useInstallMode();
+  if (mode === 'installed') return null;
+  return (
+    <section className="card" data-testid="instalar-tarjeta">
+      <h2>Autonom en tu pantalla de inicio</h2>
+      <div className="hint">Queda con su ícono, como cualquier app: la abrís con un toque.</div>
+      <div className="wl-incard">
+        <InstallButton mode={mode} onResult={(ok) => { if (ok) toast('Listo: Autonom quedó instalada'); }} />
+        <InstallSteps mode={mode} />
+      </div>
+    </section>
   );
 }
 
@@ -345,6 +378,8 @@ function ProfileTab({ profile, onLogout, onSaved, onData, toast, onMethod, onCap
       <MyPlan toast={toast} />
 
       {wellness}
+
+      <InstallCard toast={toast} />
 
       {s.goal && (
         <section className="card">

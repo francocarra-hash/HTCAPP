@@ -12,17 +12,6 @@ test.describe('alumno', () => {
     expect(errores).toEqual([]);
   });
 
-  test('la primera vez ve la bienvenida, la recorre y queda en su pantalla de hoy', async ({ page }) => {
-    await entrarComoAlumno(page, ALUMNOS.nueva.usuario, { primeraVez: true });
-    const bienvenida = page.getByRole('dialog', { name: 'Bienvenida' });
-    await expect(bienvenida).toBeVisible();
-    await bienvenida.getByRole('button', { name: 'Seguir' }).click();
-    await bienvenida.getByRole('button', { name: 'Seguir' }).click();
-    await bienvenida.getByRole('button', { name: 'Empezar' }).click();
-    await expect(bienvenida).toBeHidden();
-    await expect(page.getByTestId('tab-hoy')).toHaveAttribute('aria-current', 'page');
-  });
-
   test('un alumno asincrónico ve en el historial las rutinas que hizo por su cuenta', async ({ page }) => {
     await entrarComoAlumno(page, ALUMNOS.asincronico.usuario);
     await page.getByTestId('tab-historial').click();

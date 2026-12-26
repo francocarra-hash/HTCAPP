@@ -116,6 +116,33 @@ export interface Student {
   created_at: string;
 }
 
+/** Cómo saludarlo: Bienvenido, Bienvenida o la forma neutra. */
+export type Greeting = 'm' | 'f' | 'n';
+export type AccessState = 'sin_invitacion' | 'enviada' | 'vencida' | 'activada' | 'error' | 'suspendido';
+/** Acceso del alumno a la plataforma, tal como lo ve el profe. */
+export interface AccessView {
+  state: AccessState;
+  email: string | null;
+  /** Lo que eligió el profe (null = se deduce del nombre). */
+  greeting: Greeting | null;
+  greeting_auto: Greeting;
+  /** Alumno anterior a las invitaciones. */
+  legacy: boolean;
+  invite_sent_at: string | null;
+  invite_expires_at: string | null;
+  invite_error: string | null;
+  activated_at: string | null;
+  last_login_at: string | null;
+  suspended_at: string | null;
+  welcomed_at: string | null;
+}
+export interface InviteResult { ok: boolean; status: string; error: string | null }
+export const ACCESS_LABEL: Record<AccessState, string> = {
+  sin_invitacion: 'Sin invitación', enviada: 'Invitación enviada', vencida: 'Invitación vencida',
+  activada: 'Cuenta activada', error: 'Error de envío', suspendido: 'Acceso suspendido',
+};
+export const WELCOME_WORD: Record<Greeting, string> = { m: 'Bienvenido', f: 'Bienvenida', n: 'Te damos la bienvenida' };
+
 export interface StudentListItem extends Student {
   sessions_count: number;
   first_date: string | null;
@@ -260,6 +287,8 @@ export interface Profile {
   recorded_ids?: string[];
   /** Sólo en la vista del alumno: sesiones que no cuentan como hechas (anuladas o con ausencia). */
   void_ids?: string[];
+  /** Sólo en la vista del alumno: si todavía tiene que ver la bienvenida, y cómo saludarlo. */
+  welcome?: { pending: boolean; legacy: boolean; greeting: Greeting };
   /** Programaciones semanales vigentes y hasta qué fecha ya tienen su sesión generada. */
   plans?: RoutinePlan[];
   plans_through?: string;
@@ -611,8 +640,15 @@ const json = (method: string, body?: unknown): RequestInit => ({
 export const coachApi = {
   students: () => req<{ students: StudentListItem[] }>('/training/students'),
   student: (id: string) => req<Profile>(`/training/students/${id}`),
-  createStudent: (body: Partial<Student> & { name: string }) =>
-    req<{ student: Student; password: string }>('/training/students', json('POST', body)),
+  createStudent: (body: Partial<Student> & { name: string; email?: string | null; greeting?: Greeting | null; invite?: boolean }) =>
+    req<{ student: Student; password: string; invite: InviteResult | null; access: AccessView }>('/training/students', json('POST', body)),
+  // Acceso a la plataforma: estado, invitación, correo y suspensión.
+  access: (id: string) => req<{ access: AccessView }>(`/training/access/${id}`),
+  updateAccess: (id: string, body: { email?: string | null; greeting?: Greeting | null }) =>
+    req<{ access: AccessView }>(`/training/access/${id}`, json('PATCH', body)),
+  invite: (id: string) => req<{ invite: InviteResult; access: AccessView }>(`/training/access/${id}/invite`, json('POST', {})),
+  suspendAccess: (id: string) => req<{ access: AccessView }>(`/training/access/${id}/suspend`, json('POST', {})),
+  reactivateAccess: (id: string) => req<{ access: AccessView }>(`/training/access/${id}/reactivate`, json('POST', {})),
   updateStudent: (id: string, body: Partial<Student>) =>
     req<{ student: Student; next_sessions: Occurrence[] }>(`/training/students/${id}`, json('PATCH', body)),
   /** Enlace para suscribir el calendario del teléfono a las clases. */
@@ -720,6 +756,8 @@ export const studentApi = {
     req<{ completion: Completion; now: string }>(`/me/sessions/${sessionId}/timer`, json('POST', { action })),
   time: () => req<TimeStats>('/me/time'),
   changePassword: (current: string, next: string) => req<{ ok: true }>('/me/password', json('POST', { current, next })),
+  /** Ya vio la bienvenida: no se le vuelve a mostrar en ningún dispositivo. */
+  welcomeDone: () => req<{ ok: true }>('/me/acceso/bienvenida', json('POST', {})),
   reportSeen: (id: string) => req<{ ok: true }>(`/me/reports/${id}/seen`, json('POST', {})),
   updateMe: (body: { name?: string; age?: number | null; phone?: string | null; about?: string | null }) =>
     req<{ student: Student; phone: string | null }>('/me', json('PATCH', body)),

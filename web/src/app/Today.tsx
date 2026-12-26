@@ -433,6 +433,8 @@ export function TodayHome({ profile, well, onWell, coachName, featured, evalAdva
   const habits = dayHabits(well, today).filter((x) => x.habit.status === 'active');
   const nDone = habits.filter((x) => x.status === 'done').length;
   const nothing = !cards.length && !habits.length && !news && !next;
+  // Recién llega: todavía no tiene ninguna sesión ni rutina asignada.
+  const fresh = profile.sessions.length === 0 && !(profile.plans?.length);
 
   // Después de guardar: lo previsto y lo hecho, sin pausas.
   const last = main.kind === 'after' ? main.session : undefined;
@@ -493,10 +495,17 @@ export function TodayHome({ profile, well, onWell, coachName, featured, evalAdva
       {calendar}
       {cards}
       {nothing && (
-        <section className="hy-empty">
-          <b>Hoy no tenés actividades programadas</b>
-          <p>Cuando {coach === 'Tu profe' ? 'tu profe' : coach} te deje una rutina o agende una clase, aparece acá.</p>
-        </section>
+        fresh ? (
+          <section className="hy-empty" data-testid="hoy-preparando">
+            <b><i>Estamos preparando tu planificación.</i></b>
+            <p>Tu programa de entrenamiento se encuentra en preparación. Pronto vas a poder acceder a tus primeras actividades.</p>
+          </section>
+        ) : (
+          <section className="hy-empty">
+            <b>Hoy no tenés actividades programadas</b>
+            <p>Cuando {coach === 'Tu profe' ? 'tu profe' : coach} te deje una rutina o agende una clase, aparece acá.</p>
+          </section>
+        )
       )}
       {habits.length > 0 && (
         <section className="hy-card" aria-label="Tus hábitos">

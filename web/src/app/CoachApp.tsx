@@ -8,7 +8,7 @@ import {
   ActivityItem, coachApi, Completion, daysSince, FinanceData, Mark, socialApi, firstName, initials, localDateOf, longDate, ProcessPhase, Profile, relDays, Session,
   SEX_LABEL, Sex, shortDate, Student, StudentListItem, timeAgo, todayIso, uid, whenLabel, cap,
   DAY2, DAY_LONG_MON, dayNames, perWeek, RoutinePlan,
-  addDays,
+  addDays, ACCESS_LABEL, AccessState, AccessView, Greeting, InviteResult, WELCOME_WORD,
 } from './data';
 import { AgendaEditor } from './Agenda';
 import { AttendanceLog, AttendanceRegister, FinanzasView, HoyView, StudentPayments } from './Finance';
@@ -485,7 +485,7 @@ function StudentList({ students, fin, error, right, onOpen, onCreated, toast, fi
     return k === 'rehab' ? fin.billing(x).rehab && est !== 'baja' : k === 'asinc' ? fin.isAsinc(x) && est !== 'baja' : est === k;
   }).length;
   const [creating, setCreating] = useState(false);
-  const [creds, setCreds] = useState<{ student: Student; password: string } | null>(null);
+  const [creds, setCreds] = useState<{ student: Student; password: string; invite?: InviteResult | null; email?: string | null } | null>(null);
   const shown = (students ?? []).filter((s) => (!q || s.name.toLowerCase().includes(q.toLowerCase())) && matches(s));
   const today = todayIso();
   const todays = (students ?? []).filter((s) => s.next_session?.date === today);
@@ -577,11 +577,11 @@ function StudentList({ students, fin, error, right, onOpen, onCreated, toast, fi
       {creating && (
         <StudentFormSheet
           onClose={() => setCreating(false)}
-          onSaved={(r) => { setCreating(false); if (r.password) setCreds({ student: r.student, password: r.password }); else onCreated(r.student.id); }}
+          onSaved={(r) => { setCreating(false); if (r.password) setCreds({ student: r.student, password: r.password, invite: r.invite, email: r.access?.email }); else onCreated(r.student.id); }}
         />
       )}
       {creds && (
-        <CredentialsSheet student={creds.student} password={creds.password} toast={toast}
+        <CredentialsSheet student={creds.student} password={creds.password} toast={toast} invite={creds.invite} email={creds.email}
           onClose={() => { const id = creds.student.id; setCreds(null); onCreated(id); }} />
       )}
     </>
@@ -592,8 +592,13 @@ function StudentList({ students, fin, error, right, onOpen, onCreated, toast, fi
 
 function StudentForm({ initial, onSubmit, busy, submitLabel, err }: {
   initial?: Student; busy: boolean; submitLabel: string; err: string;
-  onSubmit: (v: { name: string; username?: string; age: number | null; sex: Sex | null; goal: string | null; notes: string | null }) => void;
+  onSubmit: (v: { name: string; username?: string; age: number | null; sex: Sex | null; goal: string | null; notes: string | null; email?: string | null; invite?: boolean }) => void;
 }) {
+  // Sólo en el alta: el correo y la invitación (después se manejan desde «Acceso a la plataforma»).
+  const [email, setEmail] = useState('');
+  const [invite, setInvite] = useState(true);
+  const mailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const blocked = !initial && ((invite && !mailOk) || (!!email.trim() && !mailOk));
   const [name, setName] = useState(initial?.name ?? '');
   const [username, setUsername] = useState(initial?.username ?? '');
   const [age, setAge] = useState(initial?.age ? String(initial.age) : '');
@@ -607,6 +612,7 @@ function StudentForm({ initial, onSubmit, busy, submitLabel, err }: {
         name: name.trim(),
         ...(initial || username.trim() ? { username: username.trim().toLowerCase() } : {}),
         age: age ? Number(age) : null, sex: sex || null, goal: goal.trim() || null, notes: notes.trim() || null,
+        ...(initial ? {} : { email: email.trim().toLowerCase() || null, invite: invite && mailOk }),
       });
     }}>
       <div className="fields" style={{ marginTop: 0 }}>
@@ -614,6 +620,23 @@ function StudentForm({ initial, onSubmit, busy, submitLabel, err }: {
           <label htmlFor="f-name">Nombre</label>
           <input id="f-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ej. Ceci" required autoFocus={!initial} />
         </div>
+        {!initial && (
+          <>
+            <div className="field full">
+              <label htmlFor="f-mail">Correo del alumno</label>
+              <input id="f-mail" data-testid="alta-correo" type="email" inputMode="email" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+                value={email} onChange={(e) => setEmail(e.target.value)} placeholder="nombre@correo.com" />
+              {!!email.trim() && !mailOk && <small style={{ color: 'var(--danger)' }}>Revisá el correo: no parece una dirección válida.</small>}
+            </div>
+            <label className="chk field full">
+              <input type="checkbox" data-testid="alta-invitar" checked={invite} onChange={(e) => setInvite(e.target.checked)} />
+              <span>
+                <b>Enviar correo de bienvenida y activación</b>
+                <small>{invite ? (mailOk ? 'Le llega al guardar, con el enlace para crear su contraseña.' : 'Cargá el correo para poder mandárselo.') : 'Se lo podés mandar después, desde su perfil.'}</small>
+              </span>
+            </label>
+          </>
+        )}
         <div className="field">
           <label htmlFor="f-user">Usuario</label>
           <input id="f-user" value={username} onChange={(e) => setUsername(e.target.value)} placeholder={initial ? '' : 'automático'} autoCapitalize="none" autoCorrect="off" />
@@ -639,13 +662,13 @@ function StudentForm({ initial, onSubmit, busy, submitLabel, err }: {
       </div>
       {err && <p className="err">{err}</p>}
       <div className="actions">
-        <button className="btn primary wide" type="submit" disabled={busy || !name.trim()}>{busy ? 'Guardando…' : submitLabel}</button>
+        <button className="btn primary wide" type="submit" data-testid="alumno-guardar" disabled={busy || !name.trim() || blocked}>{busy ? 'Guardando…' : submitLabel}</button>
       </div>
     </form>
   );
 }
 
-function StudentFormSheet({ onClose, onSaved }: { onClose: () => void; onSaved: (r: { student: Student; password?: string }) => void }) {
+function StudentFormSheet({ onClose, onSaved }: { onClose: () => void; onSaved: (r: { student: Student; password?: string; invite?: InviteResult | null; access?: AccessView }) => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   return (
@@ -658,7 +681,11 @@ function StudentFormSheet({ onClose, onSaved }: { onClose: () => void; onSaved: 
   );
 }
 
-function CredentialsSheet({ student, password, toast, onClose }: { student: Student; password: string; toast: (m: string) => void; onClose: () => void }) {
+function CredentialsSheet({ student, password, toast, onClose, invite, email }: {
+  student: Student; password: string; toast: (m: string) => void; onClose: () => void;
+  /** Sólo en el alta: cómo salió el correo de bienvenida. */
+  invite?: InviteResult | null; email?: string | null;
+}) {
   const text = `Hola ${firstName(student.name)}! Este es tu acceso a la app de entrenamiento:\n${window.location.origin}\nUsuario: ${student.username}\nContraseña: ${password}`;
   const copy = async () => {
     try { await navigator.clipboard.writeText(text); toast('Datos de acceso copiados'); } catch { toast('No se pudo copiar: anotalos a mano'); }
@@ -668,8 +695,18 @@ function CredentialsSheet({ student, password, toast, onClose }: { student: Stud
   };
   return (
     <Sheet title="Acceso del alumno" onClose={onClose}>
+      {invite?.ok && (
+        <p className="invite-note" data-testid="alta-invitacion-ok">
+          Le mandamos a <b>{email}</b> el correo de bienvenida, con el enlace para activar su cuenta y crear su contraseña. El enlace vale 24 horas.
+        </p>
+      )}
+      {invite && !invite.ok && (
+        <p className="invite-note bad" data-testid="alta-invitacion-error">
+          <b>{firstName(student.name)} quedó creado, pero el correo de bienvenida no salió.</b> {invite.error} Lo reintentás desde su perfil, en Datos → Acceso a la plataforma.
+        </p>
+      )}
       <p className="hint" style={{ margin: 0 }}>
-        Pasale estos datos a {firstName(student.name)}. La contraseña se muestra sólo ahora; si se pierde, generás una nueva desde su perfil.
+        {invite?.ok ? `Si preferís, también podés pasarle estos datos a ${firstName(student.name)}.` : `Pasale estos datos a ${firstName(student.name)}.`} La contraseña se muestra sólo ahora; si se pierde, generás una nueva desde su perfil.
       </p>
       <div className="creds">
         <span>Link</span><div>{window.location.origin}</div>
@@ -1142,13 +1179,7 @@ function DataTab({ profile, toast, onEvaluate, onOpenAssessment, onSaved, onDele
         </div>
       </section>
 
-      <section className="card">
-        <h2>Acceso</h2>
-        <div className="hint">Entra con el usuario <b style={{ fontFamily: 'var(--f-data)' }}>{s.username}</b>. Si se olvidó la contraseña, generale una nueva.</div>
-        <div className="actions">
-          <button className="btn" onClick={resetPw}>{Icon.key} Generar contraseña nueva</button>
-        </div>
-      </section>
+      <AccessCard student={s} toast={toast} onResetPassword={resetPw} />
 
       <div className="actions" style={{ marginTop: 20 }}>
         <button className="btn danger wide" onClick={del}>{Icon.trash} Eliminar alumno</button>
@@ -1156,6 +1187,152 @@ function DataTab({ profile, toast, onEvaluate, onOpenAssessment, onSaved, onDele
 
       {creds && <CredentialsSheet student={s} password={creds} toast={toast} onClose={() => setCreds(null)} />}
     </>
+  );
+}
+
+// ── acceso a la plataforma ──────────────────────────────────────────────────
+
+/** "26 dic · 21:06" (con el año si no es el actual). */
+function stamp(iso: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  const y = d.getFullYear() !== new Date().getFullYear() ? ` ${d.getFullYear()}` : '';
+  return `${shortDate(localDateOf(d))}${y} · ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+const ACCESS_PILL: Record<AccessState, string> = {
+  sin_invitacion: 'pill', enviada: 'pill info', vencida: 'pill low', activada: 'pill ok', error: 'pill bad', suspendido: 'pill bad',
+};
+
+/** Invitación, correo y suspensión del acceso del alumno. No tiene nada que ver con sus pagos. */
+function AccessCard({ student: s, toast, onResetPassword }: { student: Student; toast: (m: string) => void; onResetPassword: () => void }) {
+  const [a, setA] = useState<AccessView | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const name = firstName(s.name);
+
+  useEffect(() => {
+    let alive = true;
+    setA(null); setFailed(false);
+    coachApi.access(s.id).then((r) => { if (alive) setA(r.access); }).catch(() => { if (alive) setFailed(true); });
+    return () => { alive = false; };
+  }, [s.id]);
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    try { await fn(); } catch (e) { toast((e as ApiError).message || 'No se pudo. Probá de nuevo.'); } finally { setBusy(false); }
+  };
+  const invite = () => run(async () => {
+    if (!a) return;
+    if (a.state === 'activada' && !(await ask({
+      title: `¿Mandarle a ${name} el correo de bienvenida?`,
+      body: 'Su cuenta ya está activa y sigue entrando como siempre. El correo le deja crear una contraseña propia con un enlace que vale 24 horas.',
+      confirm: 'Enviar',
+    }))) return;
+    try {
+      const r = await coachApi.invite(s.id);
+      setA(r.access);
+      toast(r.invite.ok ? 'Invitación enviada' : r.invite.error ?? 'No se pudo mandar el correo.');
+    } catch (e) {
+      toast((e as ApiError).message);
+    }
+  });
+  const suspend = () => run(async () => {
+    if (!(await ask({
+      title: `¿Suspender el acceso de ${name}?`,
+      body: 'No va a poder entrar a la app hasta que lo reactives. Su historial, su planificación y sus pagos quedan como están.',
+      confirm: 'Suspender', danger: true,
+    }))) return;
+    setA((await coachApi.suspendAccess(s.id)).access);
+    toast('Acceso suspendido');
+  });
+  const reactivate = () => run(async () => {
+    setA((await coachApi.reactivateAccess(s.id)).access);
+    toast('Acceso reactivado');
+  });
+
+  return (
+    <section className="card" data-testid="acceso">
+      <h2>Acceso a la plataforma</h2>
+      <div className="hint">Entra con el usuario <b style={{ fontFamily: 'var(--f-data)' }}>{s.username}</b>{a?.email ? ' o con su correo' : ''}.</div>
+      {failed && <p className="acc-msg bad">No se pudo cargar el estado del acceso. Volvé a abrir la ficha.</p>}
+      {a && (
+        <>
+          <div className="acc-top">
+            <span className={ACCESS_PILL[a.state]} data-testid="acceso-estado">{ACCESS_LABEL[a.state]}</span>
+          </div>
+          <dl className="acc-rows">
+            <dt>Correo</dt><dd data-testid="acceso-correo">{a.email ?? 'Sin cargar'}</dd>
+            {a.invite_sent_at && <><dt>Invitación enviada</dt><dd>{stamp(a.invite_sent_at)}</dd></>}
+            {a.invite_sent_at && !a.activated_at && a.invite_expires_at && (
+              <><dt>{a.state === 'vencida' ? 'Venció' : 'Vence'}</dt><dd>{stamp(a.invite_expires_at)}</dd></>
+            )}
+            <dt>Cuenta activada</dt><dd>{a.activated_at ? (a.legacy ? 'Sí · ya usaba la app' : stamp(a.activated_at)) : 'Todavía no'}</dd>
+            <dt>Último ingreso</dt><dd>{a.last_login_at ? stamp(a.last_login_at) : 'Sin registro'}</dd>
+            {a.suspended_at && <><dt>Suspendido</dt><dd>{stamp(a.suspended_at)}</dd></>}
+          </dl>
+          {a.state === 'error' && <p className="acc-msg bad" data-testid="acceso-error">El correo no salió: {a.invite_error}</p>}
+          {a.state === 'vencida' && <p className="acc-msg">La invitación venció sin que {name} activara su cuenta. Reenviásela: el enlace anterior ya no sirve.</p>}
+          {a.state === 'suspendido' && <p className="acc-msg">{name} no puede entrar a la app. Su historial queda intacto.</p>}
+          <div className="actions">
+            {a.state !== 'suspendido' && a.email && (
+              <button className={`btn${a.state === 'activada' ? '' : ' primary'}`} data-testid="acceso-invitar" disabled={busy} onClick={invite}>
+                {a.state === 'sin_invitacion' ? 'Enviar invitación' : a.state === 'activada' ? 'Enviar correo de bienvenida' : 'Reenviar invitación'}
+              </button>
+            )}
+            <button className={`btn${!a.email ? ' primary' : ''}`} data-testid="acceso-corregir" disabled={busy} onClick={() => setEditing(true)}>{a.email ? 'Corregir correo' : 'Cargar correo'}</button>
+            <button className="btn" disabled={busy} onClick={onResetPassword}>{Icon.key} Generar contraseña nueva</button>
+            {a.state === 'suspendido'
+              ? <button className="btn" data-testid="acceso-reactivar" disabled={busy} onClick={reactivate}>Reactivar acceso</button>
+              : <button className="btn danger" data-testid="acceso-suspender" disabled={busy} onClick={suspend}>Suspender acceso</button>}
+          </div>
+        </>
+      )}
+      {editing && a && <AccessEditSheet student={s} access={a} onClose={() => setEditing(false)} onSaved={(n) => { setA(n); setEditing(false); toast('Correo guardado'); }} />}
+    </section>
+  );
+}
+
+function AccessEditSheet({ student, access, onClose, onSaved }: { student: Student; access: AccessView; onClose: () => void; onSaved: (a: AccessView) => void }) {
+  const [email, setEmail] = useState(access.email ?? '');
+  const [greeting, setGreeting] = useState<Greeting | 'auto'>(access.greeting ?? 'auto');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const mailOk = !email.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const changed = (email.trim().toLowerCase() || null) !== access.email;
+  return (
+    <Sheet title="Correo del alumno" onClose={onClose}>
+      <form onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true); setErr('');
+        try {
+          const r = await coachApi.updateAccess(student.id, { email: email.trim().toLowerCase() || null, greeting: greeting === 'auto' ? null : greeting });
+          onSaved(r.access);
+        } catch (x) { setErr((x as ApiError).message); } finally { setBusy(false); }
+      }}>
+        <div className="fields" style={{ marginTop: 0 }}>
+          <div className="field full">
+            <label htmlFor="ae-mail">Correo</label>
+            <input id="ae-mail" data-testid="acceso-correo-campo" type="email" inputMode="email" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+              value={email} onChange={(e) => setEmail(e.target.value)} placeholder="nombre@correo.com" autoFocus />
+            <small>{changed && access.invite_sent_at && !access.activated_at
+              ? 'Al cambiarlo, la invitación que salió al correo anterior deja de servir. Después reenviásela.'
+              : 'A este correo le llegan la invitación y el enlace para recuperar la contraseña.'}</small>
+          </div>
+          <div className="field full">
+            <span className="lab">Saludo en los correos y en la bienvenida</span>
+            <Seg small value={greeting} onChange={setGreeting}
+              options={[['auto', `Automático (${WELCOME_WORD[access.greeting_auto]})`], ['m', 'Bienvenido'], ['f', 'Bienvenida'], ['n', 'Neutro']]} />
+          </div>
+        </div>
+        {!mailOk && <p className="err">Revisá el correo: no parece una dirección válida.</p>}
+        {err && <p className="err">{err}</p>}
+        <div className="actions">
+          <button className="btn primary wide" type="submit" data-testid="acceso-correo-guardar" disabled={busy || !mailOk}>{busy ? 'Guardando…' : 'Guardar'}</button>
+        </div>
+      </form>
+    </Sheet>
   );
 }
 

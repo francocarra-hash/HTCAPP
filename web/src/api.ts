@@ -25,7 +25,8 @@ export async function req<T>(path: string, init?: RequestInit): Promise<T> {
     },
   });
   const body = await res.json().catch(() => ({}));
-  if (res.status === 401 && path !== '/login') {
+  // Las pantallas públicas (entrar, activar, recuperar) manejan sus propios errores.
+  if (res.status === 401 && path !== '/login' && !path.startsWith('/acceso/')) {
     clearToken();
     onUnauthorized?.();
   }
@@ -45,6 +46,14 @@ export const api = {
     }),
   session: () =>
     req<{ role: Role; auth_enabled: boolean; student?: { id: string; name: string }; token?: string | null }>('/session'),
+  // Enlaces de activación y de recuperación de contraseña.
+  linkInfo: (token: string) =>
+    req<{ kind: 'activation' | 'recovery'; name: string; username: string; greeting: 'm' | 'f' | 'n'; password_min: number }>('/acceso/enlace', {
+      method: 'POST', body: JSON.stringify({ token }),
+    }),
+  linkPassword: (token: string, password: string) =>
+    req<{ token: string; role: Role; kind: 'activation' | 'recovery'; name: string }>('/acceso/clave', { method: 'POST', body: JSON.stringify({ token, password }) }),
+  recover: (email: string) => req<{ ok: true; message: string }>('/acceso/recuperar', { method: 'POST', body: JSON.stringify({ email }) }),
   tests: () => req<{ tests: CanonicalTest[] }>('/canonical/tests'),
   version: () => req<{ canonical_version: string; auth_enabled: boolean }>('/canonical/version'),
   clients: () => req<{ clients: ClientSummary[] }>('/clients'),
