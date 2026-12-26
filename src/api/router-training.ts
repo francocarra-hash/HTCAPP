@@ -1832,11 +1832,16 @@ export function createStudentRouter(repo: TrainingRepository): Router {
       minutes = Math.min(600, Math.max(1, timerMinutes({ started_at: saved.started_at, ended_at: saved.ended_at, pauses: saved.pauses }, end).active));
     }
     const c = await repo.saveCompletion({ session_id: session.id, student_id: sid, complete: true, ...input });
+    // La hizo en otro día que el indicado: queda en el día en que entrenó. Sólo con el reloj (así se sabe
+    // qué día fue) y en las rutinas propias, sin compañeros.
+    const trained = prev?.started_at ? localNow(new Date(prev.started_at)).date : null;
+    const moved = trained && !prev?.completed_at && session.status === 'planned' && session.participant_ids.length === 1 && session.date !== trained
+      ? await repo.moveSessionDay(session.id, trained) : undefined;
     if (minutes != null || srpe != null) {
       const student = await me(res);
       if (!student) return;
       const last = (await repo.listResponses({ sessionId: session.id, studentId: sid }))[0];
-      await saveRecord(repo, session, student, {
+      await saveRecord(repo, moved ?? session, student, {
         executions: [],
         response: {
           srpe: srpe ?? last?.srpe ?? null, duration_min: minutes ?? last?.duration_min ?? null, status: last?.status ?? null,

@@ -481,8 +481,9 @@ export function TodayHome({ profile, well, onWell, coachName, featured, evalAdva
       <section className="au-block calm" aria-label="Día de descanso" data-testid="hoy-descanso" key="rest">
         {head('Hoy')}
         <h2 className="au-block-t">Día de <em>descanso</em></h2>
-        <p className="au-meta">Tu próxima práctica es {when}: {coming.routine.title}.</p>
+        <p className="au-meta">Tu próxima práctica es {when}: {coming.routine.title}.{coming.routine.session && activeId == null ? ' Si querés, la podés hacer hoy.' : ''}</p>
         <button className="au-btn" onClick={() => { setWeek(mondayOf(coming.date)); setSel(coming.date); }}>Ver actividades disponibles<Arrow /></button>
+        {coming.routine.session && activeId == null && <button className="au-link" data-testid="hoy-adelantar" onClick={() => onOpenRoutine(coming.routine.session!)}>Hacerla hoy</button>}
       </section>,
     );
   } else if (main.kind === 'next-class' && main.occurrence) {
@@ -525,15 +526,18 @@ export function TodayHome({ profile, well, onWell, coachName, featured, evalAdva
       const open = Boolean(x && !r.done && x.status === 'planned');
       const min = x ? profile.minutes?.[x.id] : undefined;
       const meta = r.done ? (min ? `${minText(min)} sin pausas` : null) : x ? routineMeta(x, viewer) : r.plan ? routineMetaOf(r.plan.routine, viewer) : null;
+      // Una rutina asignada se puede hacer cualquier día: desde acá se abre y se empieza.
+      const st = x ? timerState(own(x)) : 'idle';
+      const blocked = activeId != null && activeId !== x?.id;
       return (
         <section className={`au-block${r.done || past ? ' calm' : ''}${i ? ' compact' : ''}`} aria-label="Práctica" data-testid="hoy-dia" key={x?.id ?? `p${i}`}>
           {!r.done && !past && !i && <Flow />}
-          {head(r.done ? 'Práctica completada' : past ? 'Práctica sin hacer' : 'Práctica programada')}
+          {head(r.done ? 'Práctica completada' : past ? 'Práctica sin hacer' : 'Práctica programada', open && !blocked ? 'Podés hacerla hoy' : null)}
           <h2 className="au-block-t">{editorial(r.title)}</h2>
           {meta && <p className="au-meta">{meta}</p>}
           {!r.done && !past && x && cue(x) ? <p className="au-cue">{cue(x)}</p> : null}
           {x && r.done ? <button className="au-btn" onClick={() => onRecord(x)}>Ver resumen<Arrow /></button>
-            : x && open ? <button className="au-btn" onClick={() => onOpenRoutine(x)}>{past ? 'Ver rutina' : 'Ver planificación'}<Arrow /></button>
+            : x && open ? <button className="au-btn" onClick={() => onOpenRoutine(x)}>{st !== 'idle' ? 'Continuar entrenamiento' : blocked ? 'Ver rutina' : 'Hacerla hoy'}<Arrow /></button>
             : r.plan ? <button className="au-btn" onClick={() => onPreviewPlan(r.plan!, sel)}>Ver planificación<Arrow /></button> : null}
         </section>
       );

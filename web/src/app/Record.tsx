@@ -30,12 +30,12 @@ export function inferTracking(it: RoutineItem): Tracking {
 
 // ── anotar fácil: las series ya vienen cargadas con lo indicado ──
 
-type QField = 'reps' | 'load' | 'secs' | 'min' | 'zone';
-const QLABEL: Record<QField, string> = { reps: 'Reps', load: 'Kg', secs: 'Seg.', min: 'Min', zone: 'Zona' };
+export type QField = 'reps' | 'load' | 'secs' | 'min' | 'zone';
+export const QLABEL: Record<QField, string> = { reps: 'Reps', load: 'Kg', secs: 'Seg.', min: 'Min', zone: 'Zona' };
 const QSTEP: Record<QField, number> = { reps: 1, load: 2.5, secs: 5, min: 1, zone: 1 };
 
 /** Qué se anota en cada serie, según el tipo de ejercicio y lo que estaba indicado. */
-function quickFields(tracking: Tracking, sets: ExecSet[]): QField[] {
+export function quickFields(tracking: Tracking, sets: ExecSet[]): QField[] {
   const anyReps = sets.some((x) => x.reps != null);
   const anySecs = sets.some((x) => x.secs != null);
   if (tracking === 'aerobica') return ['min', 'zone'];
@@ -45,9 +45,9 @@ function quickFields(tracking: Tracking, sets: ExecSet[]): QField[] {
   return anyReps && !anySecs ? ['reps'] : anyReps ? ['reps', 'secs'] : ['secs'];
 }
 
-const qGet = (x: ExecSet, f: QField): number | null =>
+export const qGet = (x: ExecSet, f: QField): number | null =>
   f === 'min' ? (x.secs == null ? null : Math.round((x.secs / 60) * 10) / 10) : f === 'zone' ? x.zone ?? null : x[f];
-const qSet = (f: QField, v: number | null): Partial<ExecSet> =>
+export const qSet = (f: QField, v: number | null): Partial<ExecSet> =>
   f === 'min' ? { secs: v == null ? null : Math.round(v * 60) } : f === 'zone' ? { zone: v == null ? null : Math.max(1, Math.min(5, Math.round(v))) } : { [f]: v };
 
 function Stepper({ value, onChange, step, label, placeholder }: {

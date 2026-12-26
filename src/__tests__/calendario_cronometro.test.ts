@@ -288,6 +288,60 @@ describe('API — asignar por días, entrenar con reloj y guardar una sola vez',
     expect(again.body.completion.ended_at).toBe(at('14:10'));
   });
 
+  test('una rutina indicada para otro día se puede hacer hoy: queda en el día en que se hizo y no se vuelve a agendar', async () => {
+    const { a, mk, coach, me, post } = await setup();
+    const bruno = await mk('Bruno');
+    // Hoy es lunes 21. La rutina está indicada para miércoles y viernes.
+    const plan = (await coach('post', '/api/training/plans', { student_ids: [bruno.id], title: 'Fuerza', routine: routine(2, 40), weekdays: [2, 4], start_on: '2026-12-21' })).body;
+    let p = await me(bruno.tok);
+    expect(p.sessions.map((s: { date: string }) => s.date).slice(0, 2)).toEqual(['2026-12-23', '2026-12-25']);
+    const sid = p.sessions[0].id as string;
+    clock('13:00');
+    expect((await post(bruno.tok, `/api/me/sessions/${sid}/timer`, { action: 'start' })).status).toBe(200);
+    const put = await request(a).put(`/api/me/sessions/${sid}/record`).set('Authorization', bruno.tok)
+      .send({ executions: [{ item_id: 'i0', tracking: 'dinamica', sets: [{ n: 1, reps: 8, load: 20, done: 'completa' }] }] });
+    expect([put.status, put.body.error ?? null]).toEqual([200, null]);
+    clock('13:40');
+    await post(bruno.tok, `/api/me/sessions/${sid}/timer`, { action: 'stop' });
+    expect((await post(bruno.tok, `/api/me/sessions/${sid}/complete`, { checks: ['i0', 'i1'] })).status).toBe(200);
+    p = await me(bruno.tok);
+    const done = p.sessions.find((s: { id: string }) => s.id === sid);
+    expect(done).toMatchObject({ date: '2026-12-21', moved_from: '2026-12-23' });
+    expect(p.sessions.filter((s: { date: string }) => s.date === '2026-12-23')).toHaveLength(0);
+    const rec = (await request(a).get(`/api/me/sessions/${sid}/record`).set('Authorization', bruno.tok)).body;
+    expect(rec.executions[0]).toMatchObject({ item_id: 'i0', day: '2026-12-21' });
+    expect((await request(a).get('/api/me/time').set('Authorization', bruno.tok)).body.week).toMatchObject({ sessions: 1, minutes: 40 });
+    // Guardar de nuevo no la mueve otra vez; cambiar los días no vuelve a crear la del miércoles.
+    await post(bruno.tok, `/api/me/sessions/${sid}/complete`, { checks: ['i0', 'i1'] });
+    const planId = (plan.plans?.[0] ?? plan.plan ?? plan).id as string;
+    await coach('patch', `/api/training/plans/${planId}`, { weekdays: [2, 4, 5] });
+    p = await me(bruno.tok);
+    const dates = p.sessions.map((s: { date: string }) => s.date);
+    expect(dates.filter((d: string) => d === '2026-12-21')).toHaveLength(1);
+    expect(dates).not.toContain('2026-12-23');
+    expect(dates).toEqual(expect.arrayContaining(['2026-12-25', '2026-12-26']));
+  });
+
+  test('hacer hoy la de otro día cuando hoy tenía la misma rutina: es como haber hecho la de hoy', async () => {
+    const { mk, coach, me, post } = await setup();
+    const bruno = await mk('Bruno');
+    await coach('post', '/api/training/plans', { student_ids: [bruno.id], title: 'Fuerza', routine: routine(2), weekdays: [0, 2], start_on: '2026-12-21' });
+    let p = await me(bruno.tok);
+    const [mon, wed] = p.sessions as Array<{ id: string; date: string }>;
+    expect([mon!.date, wed!.date]).toEqual(['2026-12-21', '2026-12-23']);
+    clock('13:00');
+    await post(bruno.tok, `/api/me/sessions/${wed!.id}/timer`, { action: 'start' });
+    clock('13:30');
+    await post(bruno.tok, `/api/me/sessions/${wed!.id}/timer`, { action: 'stop' });
+    await post(bruno.tok, `/api/me/sessions/${wed!.id}/complete`, { checks: ['i0', 'i1'] });
+    p = await me(bruno.tok);
+    const by = (id: string) => p.sessions.find((s: { id: string }) => s.id === id);
+    expect(by(wed!.id).date).toBe('2026-12-21');
+    expect(by(wed!.id).moved_from ?? null).toBeNull();
+    expect(by(mon!.id)).toMatchObject({ date: '2026-12-23' });
+    expect(by(mon!.id).completions).toEqual([]);
+  });
+
   test('dos rutinas el mismo día: guardar una deja la otra pendiente; el profe las ve en la ficha', async () => {
     const { a, auth, mk, coach, me, post } = await setup();
     const bruno = await mk('Bruno');

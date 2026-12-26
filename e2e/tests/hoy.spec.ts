@@ -39,8 +39,9 @@ test.describe('Hoy del alumno', () => {
     if (ancho >= 768) {
       expect(lateral.x).toBeGreaterThanOrEqual(principal.x + principal.width - 1);
       expect(Math.abs(lateral.y - principal.y)).toBeLessThan(4);
-      // Usa el ancho disponible: no queda como un celular chico centrado.
-      expect(principal.width + lateral.width).toBeGreaterThan(ancho * 0.85);
+      // Usa el ancho disponible (hasta un tope cómodo de lectura): no queda como un celular chico centrado.
+      expect(principal.width + lateral.width).toBeGreaterThan(Math.min(ancho * 0.85, 1000));
+      expect(principal.width + lateral.width).toBeLessThanOrEqual(1100);
     } else {
       expect(lateral.y).toBeGreaterThanOrEqual(principal.y + principal.height - 1);
       expect(principal.width).toBeGreaterThan(ancho * 0.85);

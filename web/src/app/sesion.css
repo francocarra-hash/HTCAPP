@@ -1,0 +1,125 @@
+/*
+ * La sesión del alumno (Sesion.tsx), con el formato de bitácora: tarjetas numeradas que se abren
+ * de a una, cada ejercicio con su tabla de series, el avance en el encabezado y el descanso
+ * acoplado abajo. Los colores salen de las variables de la identidad.
+ */
+@layer components {
+  .bt .ses { display: grid; gap: 14px; padding-top: 6px; }
+  .bt .ses > * { min-width: 0; }
+  .bt .ses .tm-pre { margin: 6px 0 0; }
+  .bt .ses .intro { margin-top: 0; }
+  .bt .ses .done-banner { margin-top: 6px; }
+
+  /* Bloque: un rótulo y sus tarjetas. */
+  .bt .ses-b { display: grid; gap: 8px; }
+  .bt .ses-b-h { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 10px; padding-top: 6px; }
+  .bt .ses-b-h b { font-family: var(--f-display); font-stretch: 112%; font-weight: 650; font-size: 15px; letter-spacing: .05em; text-transform: uppercase; }
+  .bt .ses-b-h span { font-family: var(--f-data); font-size: 11.5px; color: var(--muted); }
+  .bt .ses-b > .why { margin: 0; }
+  .bt .ses ol.exlist { margin: 0; gap: 8px; }
+
+  /* Tarjeta numerada. */
+  .bt .ses .ex { background: var(--raised); scroll-margin-top: 150px; }
+  .bt .ses .ex.open { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset, 0 10px 24px -20px rgba(22, 56, 44, .55); }
+  .bt .ses .ex.done:not(.open) { background: transparent; }
+  .bt .ses .ex-head { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 11px; padding: 10px 12px; min-height: 56px; }
+  .bt .ses .num { width: 32px; height: 32px; font-size: 16px; }
+  .bt .ses .num svg { width: 17px; height: 17px; }
+  .bt .ses .ex.done .num { background: var(--good-fill); color: var(--accent-ink); }
+  .bt .ses .ex-name { font-size: 16px; font-stretch: 106%; line-height: 1.2; letter-spacing: 0; overflow-wrap: anywhere; }
+  .bt .ses .ex-name small { margin-right: 6px; font-family: var(--f-data); font-size: 10.5px; font-weight: 600; letter-spacing: .06em; color: var(--accent); vertical-align: 1px; }
+  .bt .ses .ex.done:not(.open) .ex-name { color: var(--muted); }
+  .bt .ses .ex-st { font-weight: 500; }
+  .bt .ses .ex.done .ex-st { color: var(--good); font-weight: 600; }
+  .bt .ses .ex-inner { padding: 0 12px 12px; gap: 12px; }
+
+  /* Un ejercicio dentro de la tarjeta. */
+  .bt .ses .exb { display: grid; gap: 8px; min-width: 0; }
+  .bt .ses .exb + .exb { padding-top: 12px; border-top: 1px dashed var(--line); }
+  .bt .ses .exb-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .bt .ses .exb-head h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; margin: 0; font-family: var(--f-display); font-stretch: 106%; font-weight: 600; font-size: 15px; line-height: 1.25; overflow-wrap: anywhere; }
+  .bt .ses .exb-head h3 i { font-style: normal; font-family: var(--f-data); font-size: 11px; font-weight: 600; color: var(--accent-ink); background: var(--accent); border-radius: 5px; padding: 1px 6px; }
+  .bt .ses .exb-head .tools { display: flex; gap: 6px; align-items: center; flex: none; }
+  .bt .ses .exb-head .vbtn { width: 40px; height: 40px; margin: 0; }
+  .bt .ses .tag.adj { color: var(--accent); border-color: var(--accent); }
+  .bt .ses .exb > .rx { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 14px; line-height: 1.35; color: var(--ink); overflow-wrap: anywhere; }
+  .bt .ses .exb > .rx b { font-family: var(--f-data); font-weight: 600; font-size: 13.5px; }
+  .bt .ses-flow { font-size: 12.5px; color: var(--muted); }
+
+  .bt .ses .today { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 22px; padding: 10px 12px; border-radius: 10px; background: var(--bg); }
+  .bt .ses .today:empty { display: none; }
+  .bt .ses .today p:first-child { margin-top: 0; }
+  .bt .ses .today .tn { display: grid; gap: 2px; align-content: start; min-width: 0; }
+  .bt .ses .today .tn b { font-family: var(--f-display); font-stretch: 106%; font-weight: 700; font-size: 21px; line-height: 1.05; font-variant-numeric: tabular-nums; }
+  .bt .ses .today p { grid-column: 1 / -1; margin: 5px 0 0; font-family: var(--f-data); font-size: 12px; line-height: 1.4; color: var(--ink-2); overflow-wrap: anywhere; }
+  .bt .ses .kb { display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: 4px; background: var(--chip); font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2); vertical-align: 1px; }
+  .bt .ses .lastline { font-family: var(--f-data); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+
+  /* Tabla de series: número, objetivo, lo que hizo y el tilde. */
+  .bt .ses .sets { display: grid; grid-template-columns: 36px 56px repeat(var(--nf, 2), minmax(0, 1fr)) 44px; gap: 6px; align-items: center; }
+  .bt .ses .sets[data-obj="0"] { grid-template-columns: 36px repeat(var(--nf, 3), minmax(0, 1fr)) 44px; }
+  .bt .ses .sets .colh { font-family: var(--f-data); font-size: 10px; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); text-align: center; }
+  .bt .ses .sets .colh.l { text-align: left; }
+  .bt .ses .sets .n { display: grid; justify-items: start; line-height: 1; }
+  .bt .ses .sets .n b { font-family: var(--f-data); font-weight: 500; font-size: 14px; color: var(--muted); }
+  .bt .ses .sets .n i { margin-top: 3px; font-style: normal; font-family: var(--f-data); font-size: 10.5px; animation: bt-fadeUp var(--t2) var(--ease); }
+  .bt .ses .sets .n i.up, .bt .ses .sets .n i.eq { color: var(--good); }
+  .bt .ses .sets .n i.down { color: var(--gold-ink, var(--muted)); }
+  .bt .ses .sets .obj { font-family: var(--f-data); font-size: 12px; color: var(--ink-2); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  .bt .ses .sets input { width: 100%; min-width: 0; min-height: 44px; padding: 0 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); font-family: var(--f-data); font-size: 17px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; transition: background-color var(--t2) var(--ease), border-color var(--t2), box-shadow var(--t1); }
+  .bt .ses .sets input::placeholder { color: var(--muted); opacity: .55; font-weight: 500; }
+  .bt .ses .sets input:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
+  .bt .ses .sets input:disabled { opacity: 1; -webkit-text-fill-color: currentColor; }
+  .bt .ses .sets .row-done input { background: var(--good-soft); border-color: transparent; }
+  .bt .ses .ck { width: 44px; height: 44px; }
+  .bt .ses .ck svg { width: 20px; height: 20px; }
+  .bt .ses .ck[aria-pressed="true"] { background: var(--good-fill); border-color: var(--good-fill); color: var(--accent-ink); animation: bt-pop .42s var(--spring); }
+  .bt .ses .ck[aria-pressed="true"] svg path { animation: bt-check .34s .05s var(--ease) both; }
+  .bt .ses .ck:disabled { opacity: .75; }
+  .bt .ses .live { margin: 0; padding: 8px 10px; border-radius: 10px; background: var(--chip); font-size: 13px; color: var(--ink-2); }
+  .bt .ses .ex-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .bt .ses .ex-actions .btn { min-height: 40px; padding: 6px 11px; font-size: 13px; }
+  .bt .ses .ex-actions .btn.ghost { padding-inline: 6px; }
+  .bt .ses button.note-show { display: block; width: 100%; border: 0; text-align: left; font: inherit; font-size: 13px; color: var(--ink-2); }
+  .bt .ses .exb > .why { margin: 0; }
+
+  /* Ejercicios sueltos: una fila por ejercicio, un toque y listo. */
+  .bt .ses-loose { display: grid; }
+  .bt .ses-loose .rw + .rw { border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
+  .bt .ses-loose .rw-main b { font-size: 15px; }
+
+  /* Cierre: al final de la lista. */
+  .bt .ses-finish { margin-top: 4px; }
+  .bt .ses-finish p { margin: 8px 0 0; text-align: center; font-size: 12.5px; line-height: 1.4; color: var(--muted); }
+
+  /* Descanso: acoplado arriba de la navegación. */
+  .bt .ses-dock { position: fixed; left: 0; right: 0; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px)); z-index: 7; padding: 8px max(14px, env(safe-area-inset-right, 0px)) 8px max(14px, env(safe-area-inset-left, 0px)); pointer-events: none; }
+  .bt .ses-rest { pointer-events: auto; max-width: 620px; margin: 0 auto; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 9px 10px 9px 12px; border-radius: 14px; background: var(--forest, var(--ink)); color: var(--on-forest, var(--bg)); box-shadow: 0 10px 28px -8px rgba(0, 0, 0, .45); animation: bt-fadeUp var(--t2) var(--ease); }
+  .bt .ses-rest.quick { background: var(--accent); color: var(--accent-ink); }
+  .bt .ses-rest-ic { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, currentColor 14%, transparent); font-size: 18px; }
+  .bt .ses-rest-ic svg { width: 16px; height: 16px; }
+  .bt .ses-rest > div { display: grid; gap: 2px; min-width: 0; }
+  .bt .ses-rest b { font-family: var(--f-data); font-size: 20px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+  .bt .ses-rest b small { margin-left: 7px; font-family: var(--f-body); font-size: 11.5px; font-weight: 500; opacity: .8; }
+  .bt .ses-rest.quick b { font-family: var(--f-display); font-stretch: 106%; font-size: 16px; }
+  .bt .ses-rest span:not(.ses-rest-ic) { font-size: 12px; line-height: 1.3; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bt .ses-rest button { min-height: 40px; padding: 0 12px; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); border-radius: 9px; background: none; color: inherit; font-family: var(--f-data); font-size: 13px; font-weight: 600; }
+  .bt .ses:has(.ses-dock) { padding-bottom: 76px; }
+
+  /* Encabezado de la sesión: el reloj en una línea, compacto, y el avance debajo. */
+  .bt.au header.top:not(.au-top) h1 { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .bt.au header.top:not(.au-top) h1.long { font-size: 18px; }
+  .bt.au .tm { gap: 4px; margin-top: 6px; }
+  .bt.au .tm .tm-row { align-items: center; }
+  .bt.au .tm .tm-row > div { display: flex; flex-direction: row-reverse; justify-content: flex-end; align-items: baseline; gap: 8px; }
+  .bt.au .tm .tm-clock { font-size: 22px; font-weight: 600; }
+  .bt.au .tm .tm-btn { min-width: 96px; min-height: 40px; font-size: 14px; background: var(--raised); }
+  .bt.au .tm.paused .tm-btn { background: var(--accent); }
+  .bt.au .tm .tm-n { display: block; font-family: var(--f-data); font-size: 12px; font-weight: 500; color: var(--muted); }
+  .bt.au .tm.compact .tm-n { display: none; }
+  .bt.au .tm .pbar { margin-top: 2px; height: 5px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bt .ses .ck[aria-pressed="true"], .bt .ses .ck[aria-pressed="true"] svg path, .bt .ses-rest, .bt .ses .sets .n i { animation: none; }
+  }
+}

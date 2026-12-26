@@ -55,6 +55,8 @@ export interface NewSession {
   auto_from?: string | null;
   /** Programación semanal que generó esta sesión (null = cargada a mano). */
   plan_id?: string | null;
+  /** El alumno la hizo en otro día: para qué fecha estaba indicada. */
+  moved_from?: string | null;
 }
 
 /** Asignación semanal: una rutina para ciertos días de la semana de un alumno. */
@@ -234,6 +236,12 @@ export interface TrainingRepository {
   getSession(id: string): Promise<StoredSession | undefined>;
   createSessions(list: NewSession[]): Promise<StoredSession[]>;
   updateSession(id: string, patch: Partial<NewSession>): Promise<StoredSession | undefined>;
+  /**
+   * El alumno hizo la rutina en otro día: la sesión (y lo que anotó) pasa a esa fecha y se guarda
+   * para cuál estaba indicada. Si ese día ya tiene la sesión de la misma programación: si nadie la tocó,
+   * se intercambian las fechas (es como haber hecho la de ese día); si ya tiene algo, no se mueve.
+   */
+  moveSessionDay(id: string, day: string): Promise<StoredSession | undefined>;
   deleteSession(id: string): Promise<boolean>;
 
   listAssessmentLinks(studentId: string): Promise<string[]>;
@@ -431,6 +439,22 @@ export class InMemoryTrainingRepository implements TrainingRepository {
     const s = this.sessions.get(id);
     if (!s) return undefined;
     Object.assign(s, clone(patch));
+    return clone(s);
+  }
+  async moveSessionDay(id: string, day: string): Promise<StoredSession | undefined> {
+    const s = this.sessions.get(id);
+    if (!s) return undefined;
+    if (s.date === day) return clone(s);
+    const other = s.plan_id ? [...this.sessions.values()].find((x) => x.id !== id && x.plan_id === s.plan_id && x.date === day) : undefined;
+    if (other) {
+      const touched = [...this.completions.values()].some((c) => c.session_id === other.id && (c.started_at || c.completed_at || c.checks.length))
+        || [...this.executions.values()].some((e) => e.session_id === other.id)
+        || [...this.responses.values()].some((r) => r.session_id === other.id);
+      if (touched || other.status !== 'planned') return clone(s);
+      other.date = s.date;
+    } else s.moved_from = s.moved_from ?? s.date;
+    s.date = day;
+    for (const e of this.executions.values()) if (e.session_id === id) e.day = day;
     return clone(s);
   }
   async deleteSession(id: string): Promise<boolean> {
@@ -845,6 +869,7 @@ const toSession = (r: any): StoredSession => ({
   created_at: ts(r.created_at)!,
   participant_ids: (r.participant_ids ?? []) as string[],
   auto_from: r.auto_from ?? null,
+  moved_from: r.moved_from ?? null,
   plan_id: r.plan_id ?? null,
 });
 const PLAN_COLS = `id::text AS id, student_id::text AS student_id, title, routine, weekdays, to_char(start_on, 'YYYY-MM-DD') AS start_on,
@@ -889,7 +914,7 @@ const REPORT_COLS = `id::text AS id, student_id::text AS student_id, to_char(per
   to_char(period_end, 'YYYY-MM-DD') AS period_end, data, message, next_goal, published_at, seen_at`;
 const SESSION_SELECT = `
   SELECT s.id, to_char(s.session_date, 'YYYY-MM-DD') AS date, s.date_raw, s.date_note, s.title, s.body, s.seq,
-         s.status, s.routine, s.created_at, s.auto_from, s.plan_id::text AS plan_id,
+         s.status, s.routine, s.created_at, s.auto_from, s.plan_id::text AS plan_id, to_char(s.moved_from, 'YYYY-MM-DD') AS moved_from,
          COALESCE(array_agg(p.student_id::text) FILTER (WHERE p.student_id IS NOT NULL), '{}') AS participant_ids
     FROM training_sessions s
     LEFT JOIN training_session_participants p ON p.session_id = s.id`;
@@ -1076,6 +1101,30 @@ export class PgTrainingRepository implements TrainingRepository {
       return true;
     });
     return found ? this.getSession(id) : undefined;
+  }
+  async moveSessionDay(id: string, day: string): Promise<StoredSession | undefined> {
+    await this.tx(async (q) => {
+      const cur = (await q(`SELECT plan_id, to_char(session_date, 'YYYY-MM-DD') AS d FROM training_sessions WHERE id = $1 FOR UPDATE`, [id])).rows[0];
+      if (!cur || cur.d === day) return;
+      // Hay una sola sesión por programación y fecha (índice único): si ese día ya tiene la suya, se intercambian o no se mueve.
+      const other = cur.plan_id
+        ? (await q(`SELECT id, status FROM training_sessions WHERE id <> $1 AND plan_id = $2 AND session_date = $3 FOR UPDATE`, [id, cur.plan_id, day])).rows[0]
+        : undefined;
+      if (other) {
+        const touched = (await q(
+          `SELECT 1 FROM training_completions WHERE session_id = $1 AND (started_at IS NOT NULL OR completed_at IS NOT NULL OR jsonb_array_length(checks) > 0)
+           UNION ALL SELECT 1 FROM training_executions WHERE session_id = $1
+           UNION ALL SELECT 1 FROM training_session_responses WHERE session_id = $1 LIMIT 1`, [other.id])).rows.length > 0;
+        if (touched || other.status !== 'planned') return;
+        await q('UPDATE training_sessions SET plan_id = NULL WHERE id = $1', [other.id]);
+        await q('UPDATE training_sessions SET session_date = $2 WHERE id = $1', [id, day]);
+        await q('UPDATE training_sessions SET session_date = $2, plan_id = $3 WHERE id = $1', [other.id, cur.d, cur.plan_id]);
+      } else {
+        await q('UPDATE training_sessions SET moved_from = COALESCE(moved_from, session_date), session_date = $2 WHERE id = $1', [id, day]);
+      }
+      await q('UPDATE training_executions SET day = $2 WHERE session_id = $1', [id, day]);
+    });
+    return this.getSession(id);
   }
   async deleteSession(id: string): Promise<boolean> {
     const r = await this.pool.query('DELETE FROM training_sessions WHERE id = $1 RETURNING id', [id]);

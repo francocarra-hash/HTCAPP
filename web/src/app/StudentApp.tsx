@@ -7,7 +7,8 @@ import {
 import { CapSheet, InstallButton, InstallSteps, MethodSheet, Welcome, welcomeDoneHere, welcomeSeen } from './Method';
 import { useInstallMode } from './install';
 import { ProgSection, StudentProgressV2 } from './Progreso';
-import { HistoryList, RoutineBlocks, RoutinePlayer } from './RoutineView';
+import { HistoryList, RoutineBlocks } from './RoutineView';
+import { RoutinePlayer } from './Sesion';
 import { Clock, hourLabel, isDone, routineTitle, TodayHome } from './Today';
 import { setPanel } from './theme';
 import { BrandHeader, CapTag, Enter, Icon, Sheet, Skeleton, TabBar, TabDef, TopHeader, useDirection, useToast } from './ui';
@@ -22,6 +23,9 @@ type Tab = 'hoy' | 'wellness' | 'progreso' | 'historial' | 'comunidad' | 'perfil
 export function lastRealized(p: Profile): Session | undefined {
   return [...p.sessions].reverse().find((s) => s.status === 'done' || s.completions.some((c) => c.student_id === p.student.id && c.completed_at));
 }
+
+/** «miércoles 30 de diciembre» (sin año). */
+const dayLabel = (iso: string): string => longDate(iso).replace(/ de \d{4}$/, '');
 
 export function partnersOf(session: Session, selfId: string, names: Map<string, string>): string {
   return session.participant_ids.filter((id) => id !== selfId).map((id) => firstName(names.get(id) ?? '')).filter(Boolean).join(' y ');
@@ -65,8 +69,8 @@ function TimerBar({ completion, prog, busy, onAct }: {
       </div>
       {prog && (
         <>
-          <div className="tm-n">{prog.done} de {prog.total} ejercicios</div>
-          <div className={`pbar${prog.done === prog.total && prog.total ? ' full' : ''}`} role="progressbar" aria-valuemin={0} aria-valuemax={prog.total} aria-valuenow={prog.done} aria-label="Ejercicios hechos"><i style={{ width: `${prog.total ? (prog.done / prog.total) * 100 : 0}%` }} /></div>
+          <div className="tm-n">{prog.done} de {prog.total} series</div>
+          <div className={`pbar${prog.done === prog.total && prog.total ? ' full' : ''}`} role="progressbar" aria-valuemin={0} aria-valuemax={prog.total} aria-valuenow={prog.done} aria-label="Series hechas"><i style={{ width: `${prog.total ? (prog.done / prog.total) * 100 : 0}%` }} /></div>
         </>
       )}
     </div>
@@ -185,13 +189,16 @@ function StudentHome({ onLogout }: { onLogout: () => void }) {
   const week = profile?.progress.stats.sessions ? profile.progress.stats.process_week : 0;
   const mine = pending && profile ? pending.completions.find((c) => c.student_id === profile.student.id) : undefined;
   const tstate = timerState(mine);
+  // Otro entrenamiento abierto (reloj andando, en pausa o sin guardar): no se empieza uno nuevo a la vez.
+  const otherActive = Boolean(pending && profile && profile.sessions.some((x) => x.id !== pending.id && x.status === 'planned'
+    && x.completions.some((c) => c.student_id === profile.student.id && !c.completed_at && timerState(c) !== 'idle')));
   const training = Boolean(pending && !mine?.completed_at && (tstate === 'running' || tstate === 'paused'));
   const summary = Boolean(pending && !mine?.completed_at && tstate === 'stopped');
   // Historial: las fechas que vienen de una rutina programada están en el calendario de Hoy, no acá.
   const history = (profile?.sessions ?? []).filter((x) => !(x.plan_id && x.status === 'planned' && x.date > todayIso()
     && !x.completions.some((c) => c.student_id === profile!.student.id && (c.started_at || c.completed_at || c.checks.length))));
   const titles: Record<Tab, string> = {
-    hoy: summary ? '¿Cómo te fue?' : pending ? 'Tu rutina' : 'Hoy',
+    hoy: summary ? '¿Cómo te fue?' : pending ? routineTitle(pending) : 'Hoy',
     wellness: 'Wellness', progreso: 'Progreso', historial: 'Historial', comunidad: 'Comunidad', perfil: 'Perfil',
   };
   const sub = !profile ? null
@@ -199,7 +206,7 @@ function StudentHome({ onLogout }: { onLogout: () => void }) {
       ? pending
         ? summary ? <span>{routineTitle(pending)}</span>
           : training ? null
-          : <><span>Para el <b>{longDate(pending.date)}</b></span>{mine?.completed_at ? (prog && <span><b>{prog.done}</b> de {prog.total}</span>) : <span>Vista previa</span>}</>
+          : <><span>{pending.date === todayIso() ? 'Hoy' : mine?.completed_at ? cap(dayLabel(pending.date)) : <>Indicada para el <b>{dayLabel(pending.date)}</b></>}</span>{mine?.completed_at ? (prog && <span><b>{prog.done}</b> de {prog.total} series</span>) : <span>Vista previa</span>}</>
         : null
       : tab === 'wellness' ? <span>Hábitos que puedas sostener</span>
       : tab === 'progreso' ? <span>{week ? `Semana ${week} de tu proceso` : 'Tu proceso, paso a paso'}</span>
@@ -237,7 +244,7 @@ function StudentHome({ onLogout }: { onLogout: () => void }) {
                   {tab === 'hoy' && (pending
                     ? (
                       <RoutinePlayer key={pending.id} session={pending} studentId={profile.student.id} studentName={profile.student.name}
-                        canStart={pending.date <= todayIso()} onTimer={(a) => timerAct(pending.id, a)}
+                        canStart={!otherActive} onTimer={(a) => timerAct(pending.id, a)}
                         onProgress={onProgress} onDone={closeRoutine} toast={showToast} />
                     )
                     : (
@@ -271,7 +278,7 @@ function StudentHome({ onLogout }: { onLogout: () => void }) {
       )}
       {planView && profile && (
         <Sheet title={planView.plan.title?.trim() || 'Rutina'} onClose={() => setPlanView(null)}>
-          <p className="hint" style={{ margin: 0 }}>Programada para el {longDate(planView.date)}{planView.plan.routine.est_min ? ` · ${planView.plan.routine.est_min} min estimados` : ''}. Ese día la vas a poder empezar desde Hoy.</p>
+          <p className="hint" style={{ margin: 0 }}>Programada para el {longDate(planView.date)}{planView.plan.routine.est_min ? ` · ${planView.plan.routine.est_min} min estimados` : ''}. Cuando falten menos de dos semanas la vas a poder empezar, ese día o antes.</p>
           <RoutineBlocks routine={planView.plan.routine} viewer={firstName(profile.student.name)} defaultOpen={0} />
         </Sheet>
       )}

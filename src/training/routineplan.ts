@@ -68,6 +68,8 @@ export async function reschedulePlan(
   const { sessions, completions, recorded } = await context(repo, next);
   const horizon = addDaysIso(today, PLAN_AHEAD_DAYS);
   const wanted = new Set(planDates(next, today, horizon));
+  // Las que el alumno ya hizo en otro día no se vuelven a agendar en su fecha original.
+  for (const s of sessions) if (s.moved_from) wanted.delete(s.moved_from);
   for (const s of sessions) {
     if (s.date < today || wanted.has(s.date)) continue;
     if (untouched(s, completions, recorded)) await repo.deleteSession(s.id);

@@ -211,6 +211,8 @@ export interface Session {
   auto_from?: string | null;
   /** Programación semanal que generó esta sesión. */
   plan_id?: string | null;
+  /** Si el alumno la hizo en otro día: la fecha para la que estaba indicada. */
+  moved_from?: string | null;
 }
 
 /** Envío automático de la copia de seguridad por mail (los viernes). */

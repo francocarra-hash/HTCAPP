@@ -46,3 +46,27 @@ Todo está en `web/src/app/identidad.css`:
   sin desbordes, textos cortados ni contenido tapado por la navegación.
 - Pruebas de navegador nuevas en `e2e/tests/hoy.spec.ts`.
 - Capturas en `capturas/`.
+
+## Segunda vuelta: más compacto, la sesión como bitácora y «hacerla otro día»
+
+Después de publicar, el pedido fue: todo quedó muy grande, mejorar la claridad, que el alumno pueda
+hacer una rutina el día que quiera y que la pantalla de la sesión siga el formato de la bitácora.
+
+- **Hoy más compacto**: saludo de 28 px (34 en computadora), bloque principal con título de 24 px,
+  botones de 46 px, calendario con círculos de 34 px y menos aire entre secciones. En pantallas
+  grandes el contenido no pasa de 1080 px de ancho (antes ocupaba todo). Las zonas de toque
+  siguen siendo de 40 px o más.
+- **La sesión** (`web/src/app/Sesion.tsx`, `sesion.css`): tarjetas numeradas que se abren de a una;
+  cada ejercicio muestra el objetivo del día, la última vez y una tabla de series (objetivo, lo que
+  hizo y un tilde). Al tildar, la serie se anota con lo que la fila muestra; si hizo otra cosa, la
+  escribe. En superseries avisa «sin descanso, seguí con…» y después del par arranca un reloj de
+  descanso (cuenta el tiempo; no indica cuánto descansar, porque las rutinas no lo traen). Los
+  ejercicios sueltos de una lista (entrada en calor, movilidad) se tildan de un toque. El avance
+  arriba cuenta series. Colores y tipografías: los de Autonom.
+- **Hacerla otro día**: cualquier rutina ya agendada (hoy y las dos semanas siguientes, o una que
+  quedó sin hacer) se abre desde el calendario con «Hacerla hoy». Al guardar, la sesión queda en
+  el día en que se entrenó y guarda para cuándo estaba indicada (`moved_from`, migración 021), así
+  la programación no la repite. Si ese día ya tenía la misma rutina sin tocar, se intercambian las
+  fechas. Sólo se mueve cuando se usó el reloj (así se sabe qué día fue) y en rutinas sin compañeros.
+- **Pruebas**: Jest (2 nuevas), integración con PostgreSQL (`tests/integration/otro_dia.itest.ts`)
+  y navegador (`e2e/tests/sesion.spec.ts`). Capturas: láminas `E` a `H` en `capturas/`.
