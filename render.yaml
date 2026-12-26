@@ -5,7 +5,7 @@ services:
   - type: web
     name: htc-platform
     runtime: node
-    plan: free
+    plan: starter
     region: oregon
     # Instala + compila backend (tsc) y frontend (vite). --include=dev porque
     # typescript/vite viven en devDependencies.
