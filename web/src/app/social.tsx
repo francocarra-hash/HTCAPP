@@ -45,7 +45,8 @@ function avatarUrl(owner: string, version: string): Promise<string | null> {
 }
 
 /** Foto de perfil (o iniciales). `id`: 'coach' o el id del alumno. */
-export function Avatar({ id, name, size = 40, className }: { id: string; name?: string; size?: number; className?: string }) {
+/** `single`: sin foto, una sola inicial (encabezado del alumno). */
+export function Avatar({ id, name, size = 40, className, single }: { id: string; name?: string; size?: number; className?: string; single?: boolean }) {
   const { byId } = usePeople();
   const p = byId.get(id);
   const version = p?.avatar ?? null;
@@ -59,7 +60,7 @@ export function Avatar({ id, name, size = 40, className }: { id: string; name?: 
   const label = name ?? p?.name ?? '';
   return (
     <span className={`pic${className ? ` ${className}` : ''}`} style={{ width: size, height: size, fontSize: Math.round(size * 0.36) }} aria-hidden="true">
-      {url ? <img src={url} alt="" /> : initials(label || '?')}
+      {url ? <img src={url} alt="" /> : single ? initials(label || '?').charAt(0) : initials(label || '?')}
     </span>
   );
 }

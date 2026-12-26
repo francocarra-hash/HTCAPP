@@ -1,44 +1,8 @@
 /*
- * Alumno: Hoy (propuesta 02) y Progreso (v2). Misma grilla, mismos tokens y la
- * tarjeta oscura que ya usaba la app (colores de la barra de navegación).
+ * Alumno: Progreso (v2) y «¿Para qué lo hacemos?». Hoy está en identidad.css.
  * Todo bajo .bt, en @layer components, como el resto.
  */
 @layer components {
-  /* ── Hoy ── */
-  .bt .hy { display: grid; gap: 12px; padding-top: 6px; }
-
-  .bt .hy-main { display: grid; gap: 6px; padding: 18px 18px 16px; border-radius: 18px; background: var(--nav-bg); color: var(--nav-on); }
-  .bt .hy-k { display: flex; justify-content: space-between; gap: 12px; font-family: var(--f-data); font-size: 11.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: color-mix(in srgb, var(--nav-on) 62%, transparent); }
-  .bt .hy-k span:last-child { text-align: right; }
-  .bt .hy-main h2 { font-family: var(--f-display); font-stretch: 118%; font-weight: 640; font-size: 27px; line-height: 1.08; letter-spacing: -.02em; margin: 14px 0 0; overflow-wrap: anywhere; }
-  .bt .hy-meta { margin: 0; font-size: 14px; color: color-mix(in srgb, var(--nav-on) 70%, transparent); }
-  .bt .hy-cue { margin: 8px 0 0; font-size: 15.5px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-  .bt .hy-go { margin-top: 14px; width: 100%; min-height: 50px; border: 0; border-radius: 13px; background: var(--nav-on); color: var(--nav-bg); font-weight: 650; font-size: 16px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 14px; transition: transform var(--t1) var(--ease); }
-  .bt .hy-go:active { transform: scale(.98); }
-  .bt .hy-go:focus-visible { outline-color: var(--nav-on); }
-
-  .bt .hy-card { background: var(--surface); border-radius: 16px; padding: 4px 16px 8px; }
-  .bt .hy-h { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 46px; padding: 0; border: 0; background: none; text-align: left; }
-  .bt .hy-h b { font-family: var(--f-display); font-stretch: 112%; font-weight: 620; font-size: 17px; }
-  .bt .hy-h span { font-size: 13.5px; color: var(--muted); }
-  .bt .hy-hab { width: 100%; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; align-items: center; min-height: 48px; padding: 6px 0; border: 0; border-top: 1px solid var(--line); background: none; text-align: left; font-size: 15.5px; }
-  .bt .hy-hab i { width: 26px; height: 26px; border-radius: 50%; border: 1.5px solid var(--muted); display: grid; place-items: center; color: var(--accent-ink); transition: background-color var(--t1), border-color var(--t1); }
-  .bt .hy-hab i svg { width: 15px; height: 15px; }
-  .bt .hy-hab.on i { background: var(--good-fill); border-color: var(--good-fill); }
-  .bt .hy-hab[disabled] { opacity: .6; }
-
-  .bt .hy-proc { width: 100%; display: grid; gap: 3px; text-align: left; padding: 14px 16px 15px; border: 0; border-radius: 16px; background: var(--accent-soft); color: var(--ink); transition: transform var(--t1) var(--ease); }
-  .bt .hy-proc:active { transform: scale(.985); }
-  .bt .hy-pk { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; color: var(--good); margin-bottom: 4px; }
-  .bt .hy-proc b { font-size: 16px; font-weight: 650; line-height: 1.25; overflow-wrap: anywhere; }
-  .bt .hy-proc > span:last-child { font-size: 14.5px; color: var(--ink-2); }
-
-  .bt .hy-next { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 12px 2px 0; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
-  .bt .hy-next b { color: var(--ink); font-weight: 600; text-align: right; }
-  .bt .hy-empty { background: var(--surface); border-radius: 16px; padding: 22px 18px; display: grid; gap: 6px; }
-  .bt .hy-empty b { font-family: var(--f-display); font-stretch: 112%; font-weight: 620; font-size: 18px; line-height: 1.2; }
-  .bt .hy-empty p { margin: 0; font-size: 14.5px; color: var(--muted); }
-
   /* ── «¿Para qué lo hacemos?» dentro de la rutina ── */
   .bt .why { grid-column: 1 / -1; margin: -4px 0 6px; }
   .bt .rb-in > .why { margin: 0 0 8px; }

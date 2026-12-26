@@ -38,3 +38,12 @@ export function BrandWord({ className }: { className?: string }) {
     </svg>
   );
 }
+
+/** La firma «by Nico Carra» sola, para ir debajo de la palabra en el encabezado. */
+export function BrandSignature({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="1188 1308 465 78" role="img" aria-label="by Nico Carra" fill="currentColor">
+      <path d={SIGNATURE} />
+    </svg>
+  );
+}

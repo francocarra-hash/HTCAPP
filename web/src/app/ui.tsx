@@ -1,6 +1,6 @@
 import { InputHTMLAttributes, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { BrandWord } from './Brand';
+import { BrandSignature, BrandSymbol, BrandWord } from './Brand';
 import { toggleTheme, useTheme } from './theme';
 import { dmy, fmtValue, monthLong, monthShort, shortDate, Unit } from './data';
 
@@ -113,6 +113,24 @@ export function TopHeader({ title, sub, onBack, right, below, brand, noTheme }: 
       </div>
       {sub && <div className="sub">{sub}</div>}
       {below}
+    </header>
+  );
+}
+
+/**
+ * Encabezado de la identidad nueva: el símbolo, la palabra AUTONOM y la firma a la izquierda;
+ * a la derecha, día / noche y lo que pase quien lo usa (el avatar). Sólo una línea fina abajo.
+ */
+export function BrandHeader({ right, onHome }: { right?: ReactNode; onHome?: () => void }) {
+  const mark = <><BrandSymbol /><span><BrandWord className="w" /><BrandSignature className="s" /></span></>;
+  return (
+    <header className="top au-top">
+      <div className="top-row">
+        {onHome
+          ? <button className="au-brand" onClick={onHome} aria-label="Autonom by Nico Carra. Ir a Hoy">{mark}</button>
+          : <div className="au-brand">{mark}</div>}
+        <div className="top-right"><ThemeToggle />{right}</div>
+      </div>
     </header>
   );
 }

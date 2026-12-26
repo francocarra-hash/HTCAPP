@@ -95,6 +95,8 @@ test.describe('bienvenida y acceso', () => {
     await expect(bienvenida).toBeVisible();
     await expect(suya.getByTestId('bienvenida-titulo')).toHaveText('Bienvenida, Martina.');
     await expect(bienvenida).toContainText('Tu proceso comienza acá.');
+    // La bienvenida conserva su aspecto: la identidad nueva del panel entra recién al terminarla.
+    await expect(suya.locator('html')).not.toHaveAttribute('data-panel', 'alumno');
     await suya.getByTestId('bienvenida-seguir').click();
     await expect(bienvenida).toContainText('Tu app');
     await suya.getByTestId('bienvenida-seguir').click();
@@ -105,7 +107,9 @@ test.describe('bienvenida y acceso', () => {
 
     // 5. Cae en Hoy; como todavía no tiene planificación, se le avisa que está en preparación.
     await expect(suya.getByTestId('tab-hoy')).toHaveAttribute('aria-current', 'page');
-    await expect(suya.getByTestId('hoy-preparando')).toContainText('Estamos preparando tu planificación.');
+    await expect(suya.getByTestId('hoy-preparando')).toContainText('Tu planificación está en preparación.');
+    await expect(suya.locator('html')).toHaveAttribute('data-panel', 'alumno');
+    await expect(suya.getByRole('heading', { level: 1 })).toHaveText('Hola, Martina.');
 
     // 6. Segundo ingreso: no vuelve a aparecer.
     await suya.reload();

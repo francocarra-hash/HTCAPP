@@ -10,6 +10,7 @@
 @import "./app/hecho.css";
 @import "./app/autonom.css";
 @import "./app/wellness/wellness.css";
+@import "./app/identidad.css";
 
 @theme {
   --font-sans: "Hanken Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;

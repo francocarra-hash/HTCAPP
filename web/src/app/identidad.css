@@ -1,0 +1,256 @@
+/*
+ * Identidad Autonom (nueva): marfil cálido, verde bosque y dorado apagado. Tipografía editorial
+ * (Cormorant Garamond) para títulos y la sans de siempre para lo funcional.
+ *
+ * 1. Variables. Se activan con `data-panel="alumno"` en <html> (lo pone el panel del alumno, ver
+ *    theme.ts). Dan valores nuevos a las variables de siempre, así todo lo que ya usa --bg, --ink,
+ *    --line… toma la paleta sin tocarlo, en claro y en oscuro. Para llevarla a otra parte de la
+ *    plataforma alcanza con activar ese atributo ahí.
+ * 2. Componentes reutilizables (.au-*): etiqueta, título editorial, bloque, botón, sección, fila.
+ * 3. Panel del alumno (.bt.au): ancho completo, encabezado y navegación.
+ * 4. Hoy del alumno (.hoy-*).
+ */
+
+/* ── 1. Variables ─────────────────────────────────────────────────────────── */
+:root {
+  --f-serif: 'Cormorant Garamond', 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+}
+:root[data-panel="alumno"] {
+  --bg: #F8F6EF; --surface: #E8E9DF; --raised: #FCFBF6; --thumb: #FFFFFF; --ink: #203B30; --ink-2: #3A5145;
+  --muted: #606B61; --line: #DEDDD2;
+  --accent: #315844; --accent-ink: #F7F3E7; --accent-soft: #DFE5D8; --good: #315844; --good-fill: #315844;
+  --good-soft: #DFE5D8; --chip: #DDDED2;
+  --nav-bg: #16382C; --nav-ink: #A7B3A9; --nav-on: #F7F3E7; --logo: #16382C;
+  /* Propias de la identidad. */
+  --forest: #16382C; --on-forest: #F7F3E7; --on-forest-ink: #16382C;
+  --gold: #B49A69; --gold-ink: #7F6937; --champagne: #D8BE8F;
+  --solid: #16382C; --solid-ink: #F7F3E7; --sel: #16382C; --sel-ink: #F7F3E7;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-panel="alumno"]:not([data-theme="light"]) {
+    --bg: #101C17; --surface: #182B23; --raised: #1F362C; --thumb: #2A4539; --ink: #F5F2E9; --ink-2: #D8DCD2;
+    --muted: #BAC5BC; --line: #30443A;
+    --accent: #A5C6AF; --accent-ink: #10201A; --accent-soft: #1F352A; --good: #A5C6AF; --good-fill: #6F9C80;
+    --good-soft: #1F352A; --chip: #22382E;
+    --nav-bg: #203D31; --nav-ink: #8FA096; --nav-on: #F5F2E9; --logo: #F5F2E9;
+    --forest: #203D31; --on-forest: #F5F2E9; --on-forest-ink: #14261E;
+    --gold: #C5AB78; --gold-ink: #C5AB78; --champagne: #D8BE8F;
+    --solid: #F5F2E9; --solid-ink: #14261E; --sel: #3A6B53; --sel-ink: #F5F2E9;
+  }
+}
+:root[data-panel="alumno"][data-theme="dark"] {
+  --bg: #101C17; --surface: #182B23; --raised: #1F362C; --thumb: #2A4539; --ink: #F5F2E9; --ink-2: #D8DCD2;
+  --muted: #BAC5BC; --line: #30443A;
+  --accent: #A5C6AF; --accent-ink: #10201A; --accent-soft: #1F352A; --good: #A5C6AF; --good-fill: #6F9C80;
+  --good-soft: #1F352A; --chip: #22382E;
+  --nav-bg: #203D31; --nav-ink: #8FA096; --nav-on: #F5F2E9; --logo: #F5F2E9;
+  --forest: #203D31; --on-forest: #F5F2E9; --on-forest-ink: #14261E;
+  --gold: #C5AB78; --gold-ink: #C5AB78; --champagne: #D8BE8F;
+  --solid: #F5F2E9; --solid-ink: #14261E; --sel: #3A6B53; --sel-ink: #F5F2E9;
+}
+
+@keyframes au-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes au-check { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: none; } }
+
+@layer components {
+  /* ── 2. Componentes reutilizables ───────────────────────────────────────── */
+
+  /* Etiqueta chica en mayúsculas, con aire entre letras. */
+  .bt .au-kicker { margin: 0; display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: center; font-family: var(--f-body); font-size: 11.5px; font-weight: 600; line-height: 1.4; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+  .bt .au-kicker b { font-weight: 600; color: inherit; }
+
+  /* Título editorial de página. */
+  .bt .au-head { display: grid; gap: 10px; padding: 26px 0 4px; }
+  .bt .au-title { margin: 0; font-family: var(--f-serif); font-stretch: normal; font-weight: 400; font-size: clamp(36px, 10vw, 40px); line-height: 1.04; letter-spacing: -.012em; color: var(--ink); white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; text-wrap: balance; }
+  .bt .au-title em, .bt .au-block-t em { font-style: italic; }
+  /* Cifras alineadas: las de estilo antiguo de la serif confunden el 1 con una I. */
+  .bt .au-title, .bt .au-block-t, .bt .au-cue, .bt .au-sec-h b, .bt .au-proc b, .bt .hoy-cal-h b, .bt .hoy-fb-t { font-variant-numeric: lining-nums; }
+
+  /* Bloque: el contenedor con más peso de la página. Verde bosque; `calm` es la versión serena. */
+  .bt .au-block { position: relative; isolation: isolate; overflow: hidden; display: grid; justify-items: start; padding: 26px 24px 24px; border-radius: 18px; background: var(--forest); color: var(--on-forest); --blk-soft: color-mix(in srgb, var(--on-forest) 74%, transparent); --blk-k: var(--champagne); --blk-btn: var(--on-forest); --blk-btn-ink: var(--on-forest-ink); }
+  .bt .au-block.calm { background: var(--surface); color: var(--ink); --blk-soft: var(--muted); --blk-k: var(--gold-ink); --blk-btn: var(--solid); --blk-btn-ink: var(--solid-ink); }
+  .bt .au-block > * { min-width: 0; max-width: 100%; }
+  .bt .au-flow { position: absolute; z-index: -1; top: 0; right: 0; width: min(74%, 520px); height: 100%; color: var(--gold); opacity: .2; pointer-events: none; -webkit-mask-image: linear-gradient(to left, #000 35%, transparent); mask-image: linear-gradient(to left, #000 35%, transparent); }
+  .bt .au-block-k { width: 100%; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 11.5px; font-weight: 600; line-height: 1.4; letter-spacing: .14em; text-transform: uppercase; color: var(--blk-k); }
+  .bt .au-block-k span + span { flex: none; letter-spacing: .02em; text-transform: none; font-size: 12.5px; font-weight: 500; color: var(--blk-soft); text-align: right; }
+  .bt .au-block-t { margin: 18px 0 0; font-family: var(--f-serif); font-stretch: normal; font-weight: 400; font-size: clamp(34px, 9.6vw, 42px); line-height: 1.02; letter-spacing: -.012em; overflow-wrap: anywhere; text-wrap: balance; max-width: 18ch; }
+  .bt .au-block.compact .au-block-t, .bt .au-block.calm .au-block-t { font-size: clamp(28px, 7.6vw, 32px); line-height: 1.06; max-width: 22ch; }
+  .bt .au-meta { margin: 14px 0 0; font-size: 14px; line-height: 1.45; color: var(--blk-soft); max-width: 46ch; }
+  .bt .au-cue { margin: 14px 0 0; font-family: var(--f-serif); font-style: italic; font-size: 20px; line-height: 1.28; max-width: 34ch; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .bt .au-cue + .au-meta { margin-top: 8px; }
+  .bt .au-clock { margin: 18px 0 0; font-family: var(--f-data); font-size: 42px; font-weight: 400; line-height: 1; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+  .bt .au-clock + .au-meta { margin-top: 8px; }
+
+  /* Botón principal: texto a la izquierda, flecha a la derecha. */
+  .bt .au-btn { width: 100%; max-width: 420px; min-height: 54px; margin-top: 24px; padding: 12px 18px 12px 20px; border: 0; border-radius: 12px; background: var(--blk-btn, var(--solid)); color: var(--blk-btn-ink, var(--solid-ink)); font-weight: 600; font-size: 15.5px; line-height: 1.2; text-align: left; display: flex; align-items: center; justify-content: space-between; gap: 14px; transition: transform var(--t1) var(--ease), opacity var(--t1); }
+  .bt .au-btn:active { transform: scale(.985); }
+  .bt .au-btn[disabled] { opacity: .7; }
+  .bt .au-block .au-btn:focus-visible, .bt .au-block .au-link:focus-visible { outline-color: currentColor; }
+  .bt .au-arrow { flex: none; width: 20px; height: 20px; transition: transform var(--t2) var(--ease); }
+  @media (hover: hover) { .bt .au-btn:hover .au-arrow, .bt .au-row:hover .au-arrow { transform: translateX(3px); } }
+  /* Acción secundaria: sólo texto. */
+  .bt .au-link { min-height: 44px; margin-top: 6px; padding: 0; border: 0; background: none; color: inherit; font-weight: 600; font-size: 14.5px; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 5px; text-decoration-color: color-mix(in srgb, currentColor 38%, transparent); }
+
+  /* Encabezado de sección sobre el fondo: título editorial y un dato a la derecha. */
+  .bt .au-sec-h { width: 100%; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; min-height: 48px; padding: 0 0 8px; border: 0; background: none; text-align: left; }
+  .bt .au-sec-h b { font-family: var(--f-serif); font-weight: 500; font-size: 27px; line-height: 1.1; color: var(--ink); }
+  .bt .au-sec-h span { flex: none; font-size: 13.5px; color: var(--muted); }
+
+  /* Dato destacado con línea dorada al costado. */
+  .bt .au-proc { width: 100%; display: grid; gap: 6px; padding: 2px 0 4px 18px; border: 0; border-left: 1px solid var(--gold); border-radius: 0; background: none; color: var(--ink); text-align: left; }
+  .bt .au-proc .au-kicker { justify-content: flex-start; gap: 8px; color: var(--gold-ink); }
+  .bt .au-proc .au-arrow { width: 15px; height: 15px; }
+  .bt .au-proc b { margin-top: 4px; font-family: var(--f-serif); font-weight: 500; font-size: 29px; line-height: 1.08; letter-spacing: -.008em; overflow-wrap: anywhere; text-wrap: balance; }
+  .bt .au-proc > b + span { font-size: 14.5px; line-height: 1.45; color: var(--muted); }
+  @media (hover: hover) { .bt .au-proc:hover .au-arrow { transform: translate(2px, -2px); } }
+
+  /* Fila con línea arriba: un rótulo y su dato. */
+  .bt .au-row { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 14px; min-height: 58px; padding: 14px 0; border: 0; border-top: 1px solid var(--line); background: none; text-align: left; font-size: 14.5px; color: var(--muted); }
+  .bt .au-row b { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; color: var(--ink); text-align: right; }
+  .bt .au-row .au-arrow { width: 18px; height: 18px; color: var(--muted); }
+
+  /* Lista de datos (rótulo y valor) para hojas de detalle. */
+  .bt .au-dl { margin: 0; display: grid; }
+  .bt .au-dl > div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 13px 0; border-top: 1px solid var(--line); }
+  .bt .au-dl > div:first-child { border-top: 0; }
+  .bt .au-dl dt { flex: none; font-size: 14px; color: var(--muted); }
+  .bt .au-dl dd { margin: 0; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+
+  /* ── 3. Panel del alumno ────────────────────────────────────────────────── */
+
+  /* Ancho completo: márgenes que crecen con la pantalla, sin tope general. */
+  .bt.au { --pad: 20px; }
+  .bt.au .bt-page { padding: 0 max(var(--pad), env(safe-area-inset-right, 0px)) calc(var(--nav-h) + 44px + env(safe-area-inset-bottom, 0px)) max(var(--pad), env(safe-area-inset-left, 0px)); }
+  /* La entrada de cada sección se desliza unos píxeles: que eso no habilite un desplazamiento horizontal. */
+  .bt.au .bt-page { overflow-x: clip; }
+  .bt.au .wrap { max-width: none; }
+  /* Las pantallas que todavía no pasaron a la identidad nueva conservan su columna de lectura. */
+  .bt.au main { max-width: 640px; margin: 0 auto; }
+  .bt.au .wrap.wide main { max-width: none; }
+  .bt.au header.top { margin: 0 calc(var(--pad) * -1) 8px; padding-left: var(--pad); padding-right: var(--pad); }
+  .bt.au header.top:not(.au-top) > * { max-width: 640px; margin-left: auto; margin-right: auto; }
+
+  /* Encabezado: marca a la izquierda, día / noche y avatar a la derecha, una línea fina abajo. */
+  .bt.au header.au-top { margin-bottom: 0; padding-top: calc(10px + env(safe-area-inset-top, 0px)); padding-bottom: 10px; box-shadow: none; }
+  .bt .au-brand { display: flex; align-items: center; gap: 11px; min-height: 44px; padding: 0; border: 0; background: none; color: var(--logo); }
+  .bt .au-brand .sym { width: 34px; height: 34px; flex: none; }
+  .bt .au-brand > span { display: grid; justify-items: center; gap: 5px; }
+  .bt .au-brand .w { display: block; height: 12.5px; width: auto; }
+  .bt .au-brand .s { display: block; height: 8.5px; width: auto; opacity: .82; }
+  .bt.au .au-top .top-right { gap: 6px; }
+  .bt.au .au-top .avatar { width: 40px; height: 40px; }
+  .bt.au .au-top .theme-tg { background: none; color: var(--muted); }
+  .bt.au .au-top .theme-tg svg { stroke-width: 1.5; }
+  .bt.au .au-top .avatar .pic { background: var(--sel); color: var(--sel-ink); font-family: var(--f-body); font-stretch: normal; font-weight: 600; }
+
+  /* Navegación inferior: sobre el fondo, línea fina arriba, íconos de trazo. */
+  .bt.au nav.tabs { background: var(--bg); border-top: 1px solid var(--line); padding-left: max(6px, env(safe-area-inset-left, 0px)); padding-right: max(6px, env(safe-area-inset-right, 0px)); }
+  .bt.au nav.tabs .in { max-width: none; }
+  .bt.au nav.tabs button { color: var(--muted); font-size: 11px; font-weight: 500; letter-spacing: .01em; gap: 4px; }
+  .bt.au nav.tabs svg { width: 23px; height: 23px; stroke-width: 1.5; }
+  .bt.au nav.tabs button[aria-current="page"] { color: var(--solid); font-weight: 600; }
+  .bt.au nav.tabs .ind::before { width: 22px; height: 2px; border-radius: 0 0 2px 2px; background: var(--solid); }
+
+  @media (min-width: 768px) {
+    .bt.au { --pad: 28px; }
+    .bt .au-head { padding-top: 34px; }
+    .bt .au-title { font-size: 44px; }
+    .bt .au-block { padding: 32px; }
+    .bt .au-brand .sym { width: 38px; height: 38px; }
+    .bt .au-brand .w { height: 14px; }
+    .bt .au-brand .s { height: 9.5px; }
+  }
+  @media (min-width: 1024px) {
+    .bt.au { --pad: 40px; }
+    .bt .au-title { font-size: 52px; }
+    .bt .au-block-t { font-size: 48px; }
+    .bt .au-block.compact .au-block-t, .bt .au-block.calm .au-block-t { font-size: 36px; }
+    .bt .au-cue { font-size: 22px; }
+    .bt.au nav.tabs .in { max-width: 760px; }
+  }
+  @media (min-width: 1440px) {
+    .bt.au { --pad: 48px; }
+    .bt .au-title { font-size: 56px; }
+  }
+
+  /* ── 4. Hoy del alumno ──────────────────────────────────────────────────── */
+  .bt .hoy { display: grid; gap: 22px; }
+  .bt .hoy-grid { display: grid; gap: 40px; }
+  .bt .hoy-main { display: grid; gap: 26px; align-content: start; min-width: 0; }
+  .bt .hoy-side { display: grid; gap: 34px; align-content: start; min-width: 0; }
+  .bt .hoy-day { display: grid; gap: 14px; animation: au-in var(--t2) var(--ease); }
+  .bt .hoy-day-k { color: var(--gold-ink); }
+  .bt .hoy-habits { animation: au-in var(--t2) var(--ease); }
+
+  /* Calendario: sin tarjeta; el día elegido en un círculo y el de hoy con un aro fino. */
+  .bt .hoy-cal { display: grid; gap: 12px; }
+  .bt .hoy-cal-h { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 40px; }
+  .bt .hoy-cal-h b { font-family: var(--f-serif); font-weight: 500; font-size: 23px; line-height: 1.1; }
+  .bt .hoy-cal-h div { display: flex; align-items: center; gap: 2px; margin-right: -10px; }
+  .bt .hoy-cal-h button { min-width: 40px; height: 40px; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--muted); display: grid; place-items: center; transition: background-color var(--t1), color var(--t1); }
+  .bt .hoy-cal-h button svg { width: 18px; height: 18px; stroke-width: 1.5; }
+  .bt .hoy-cal-h .fwd svg { transform: rotate(180deg); }
+  .bt .hoy-cal-h .now { padding: 0 12px; font-size: 13px; font-weight: 600; color: var(--ink); }
+  @media (hover: hover) { .bt .hoy-cal-h button:hover { background: var(--surface); color: var(--ink); } }
+  .bt .hoy-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .bt .hoy-week button { display: grid; justify-items: center; align-content: start; gap: 7px; padding: 4px 0 2px; border: 0; border-radius: 12px; background: none; font-size: 11.5px; font-weight: 600; letter-spacing: .1em; color: var(--muted); }
+  .bt .hoy-week i { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-family: var(--f-data); font-size: 16px; font-weight: 500; letter-spacing: 0; color: var(--ink); transition: background-color var(--t2) var(--ease), color var(--t2) var(--ease), box-shadow var(--t2) var(--ease); }
+  .bt .hoy-week .today > span:first-child { color: var(--ink); }
+  .bt .hoy-week .today i { box-shadow: inset 0 0 0 1px var(--gold); }
+  .bt .hoy-week .sel i { background: var(--sel); color: var(--sel-ink); box-shadow: none; }
+  @media (hover: hover) { .bt .hoy-week button:not(.sel):hover i { background: var(--surface); } }
+  .bt .hoy-marks { display: flex; gap: 4px; height: 11px; align-items: center; justify-content: center; }
+  .bt .hoy-marks u, .bt .hoy-legend u { width: 6px; height: 6px; flex: none; display: inline-grid; place-items: center; border-radius: 50%; text-decoration: none; }
+  .bt .hoy-cal u.r { background: var(--gold); }
+  .bt .hoy-cal u.h { box-shadow: inset 0 0 0 1.5px var(--gold); }
+  .bt .hoy-cal u.ok { width: 11px; height: 11px; background: none; box-shadow: none; color: var(--good); }
+  .bt .hoy-cal u.h.ok { color: var(--gold-ink); }
+  .bt .hoy-cal u svg { width: 11px; height: 11px; display: block; }
+  .bt .hoy-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--muted); }
+  .bt .hoy-legend span { display: inline-flex; align-items: center; gap: 6px; }
+
+  /* Hábitos: sobre el fondo, una línea fina entre uno y otro. */
+  .bt .hoy-hab { width: 100%; display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 14px; align-items: center; min-height: 58px; padding: 10px 0; border: 0; border-top: 1px solid var(--line); background: none; text-align: left; font-size: 15.5px; color: var(--ink); }
+  .bt .hoy-hab:last-child { border-bottom: 1px solid var(--line); }
+  .bt .hoy-hab i { width: 26px; height: 26px; border-radius: 50%; border: 1.5px solid var(--muted); display: grid; place-items: center; color: var(--accent-ink); transition: background-color var(--t2) var(--ease), border-color var(--t2) var(--ease), transform var(--t1) var(--ease); }
+  .bt .hoy-hab i svg { width: 15px; height: 15px; animation: au-check var(--t2) var(--ease); }
+  .bt .hoy-hab.on i { background: var(--accent); border-color: var(--accent); }
+  .bt .hoy-hab > span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; transition: color var(--t2); }
+  .bt .hoy-hab.on > span { color: color-mix(in srgb, var(--ink) 62%, var(--bg)); }
+  .bt .hoy-hab small { font-size: 12.5px; font-weight: 500; color: var(--muted); }
+  .bt .hoy-hab small.met { color: var(--good); font-weight: 600; }
+  .bt .hoy-hab.still:not(.on) i { border-style: dashed; }
+  .bt button.hoy-hab:active i { transform: scale(.9); }
+  .bt .hoy-hab[disabled] { opacity: .6; }
+
+  /* Devolución del profe: su texto, en editorial. */
+  .bt .hoy-fb { display: grid; gap: 8px; justify-items: start; padding: 2px 0 0 18px; border-left: 1px solid var(--gold); }
+  .bt .hoy-fb .au-kicker { width: 100%; justify-content: space-between; color: var(--gold-ink); }
+  .bt .hoy-fb .au-kicker span + span { letter-spacing: .02em; text-transform: none; font-weight: 500; font-size: 12.5px; color: var(--muted); }
+  .bt .hoy-fb-t { margin: 4px 0 0; font-family: var(--f-serif); font-style: italic; font-size: 21px; line-height: 1.3; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 52ch; }
+  .bt .hoy-fb small { font-size: 13px; color: var(--muted); }
+  .bt .hoy-fb .au-link { margin-top: 0; }
+
+  /* Tablets y computadoras: dos columnas. A la izquierda, lo de hoy; a la derecha, lo que acompaña. */
+  @media (min-width: 768px) {
+    .bt .hoy { gap: 28px; }
+    .bt .hoy-grid { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0; }
+    .bt .hoy-grid.solo { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+    .bt .hoy-main { padding-right: 32px; }
+    .bt .hoy-side { padding-left: 32px; border-left: 1px solid var(--line); }
+    .bt .hoy-cal-h b { font-size: 25px; }
+  }
+  @media (min-width: 1024px) {
+    .bt .hoy-grid, .bt .hoy-grid.solo { grid-template-columns: minmax(0, 65fr) minmax(0, 35fr); }
+    .bt .hoy-main { padding-right: clamp(36px, 3.4vw, 64px); gap: 32px; }
+    .bt .hoy-side { padding-left: clamp(36px, 3.4vw, 64px); gap: 40px; }
+    .bt .hoy-week i { width: 44px; height: 44px; font-size: 17px; }
+    .bt .au-sec-h b { font-size: 30px; }
+    .bt .au-proc b { font-size: 32px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bt .hoy-day, .bt .hoy-habits, .bt .hoy-hab i svg { animation: none; }
+    .bt .au-btn:active, .bt button.hoy-hab:active i { transform: none; }
+  }
+}

@@ -37,12 +37,6 @@
   .bt .card > .fb + .actions, .bt .card > .dn + .actions { margin-top: 12px; }
   .bt .snote.fbk { margin-top: 10px; }
 
-  /* Devolución en Hoy del alumno */
-  .bt .hy-fb { display: grid; gap: 8px; padding: 16px 18px; border-radius: 18px; background: var(--accent-soft); color: var(--ink); }
-  .bt .hy-fb .hy-k { color: var(--good); }
-  .bt .hy-fb p { margin: 0; font-size: 16.5px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .bt .hy-fb small { font-size: 13px; color: var(--ink-2); }
-  .bt .hy-fb button { justify-self: start; min-height: 40px; padding: 0 16px; border: 0; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-weight: 650; font-size: 14.5px; }
 
   /* ── avisos ── */
   /* El número va afuera del círculo: no se tiene que recortar. */

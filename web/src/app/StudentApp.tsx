@@ -1,15 +1,16 @@
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { ApiError } from '../api';
 import {
-  Advances, CAP_LABEL, CapacityId, Completion, evalApi, EvalAdvance, firstName, localDateOf, longDate, Occurrence, ProcessPhase, Profile, RoutinePlan, Session,
+  Advances, CAP_LABEL, CapacityId, Completion, evalApi, EvalAdvance, firstName, longDate, Occurrence, ProcessPhase, Profile, RoutinePlan, Session,
   StudentCycle, studentApi, syncClock, TimerAction, timerState, todayIso, whenLabel, cap,
 } from './data';
 import { CapSheet, InstallButton, InstallSteps, MethodSheet, Welcome, welcomeDoneHere, welcomeSeen } from './Method';
 import { useInstallMode } from './install';
 import { ProgSection, StudentProgressV2 } from './Progreso';
 import { HistoryList, RoutineBlocks, RoutinePlayer } from './RoutineView';
-import { Clock, isDone, mainState, routineTitle, TodayHome } from './Today';
-import { CapTag, Enter, Icon, Sheet, Skeleton, TabBar, TabDef, TopHeader, useDirection, useToast } from './ui';
+import { Clock, hourLabel, isDone, routineTitle, TodayHome } from './Today';
+import { setPanel } from './theme';
+import { BrandHeader, CapTag, Enter, Icon, Sheet, Skeleton, TabBar, TabDef, TopHeader, useDirection, useToast } from './ui';
 import { Avatar, Community, PeopleProvider, PhotoPicker, usePeople, useUnread } from './social';
 import { MyPlan } from './MyPlan';
 import { RecordSheet } from './Record';
@@ -106,12 +107,16 @@ function StudentHome({ onLogout }: { onLogout: () => void }) {
   const [starting, setStarting] = useState<string | null>(null);
   const [timerBusy, setTimerBusy] = useState(false);
   const [planView, setPlanView] = useState<{ plan: RoutinePlan; date: string } | null>(null);
+  const [classView, setClassView] = useState<Occurrence | null>(null);
   // Lo que comparten Hoy y Progreso: avances (de lo mismo que Carga) y evaluaciones publicadas.
   const [advances, setAdvances] = useState<Advances | null>(null);
   const [cycles, setCycles] = useState<StudentCycle[] | null>(null);
   const [evalAdv, setEvalAdv] = useState<EvalAdvance[]>([]);
   const [version, setVersion] = useState(0);
   const dir = useDirection(TABS.findIndex((t) => t.id === tab));
+  // Identidad nueva en todo el panel del alumno. La bienvenida conserva su aspecto: mientras está en pantalla, no se aplica.
+  useEffect(() => { setPanel(welcome === true ? null : 'alumno'); }, [welcome]);
+  useEffect(() => () => setPanel(null), []);
   const { byId } = usePeople();
   const coachName = useMemo(() => [...byId.values()].find((p) => p.coach)?.name ?? null, [byId]);
 
@@ -182,17 +187,11 @@ function StudentHome({ onLogout }: { onLogout: () => void }) {
   const tstate = timerState(mine);
   const training = Boolean(pending && !mine?.completed_at && (tstate === 'running' || tstate === 'paused'));
   const summary = Boolean(pending && !mine?.completed_at && tstate === 'stopped');
-  // Recién guardó el entrenamiento de hoy: Hoy lo dice arriba.
-  const savedToday = Boolean(profile && !pending && (() => {
-    const m = mainState(profile);
-    const c = m.kind === 'after' ? m.session?.completions.find((x) => x.student_id === profile.student.id) : undefined;
-    return c?.completed_at ? localDateOf(c.completed_at) === todayIso() : false;
-  })());
   // Historial: las fechas que vienen de una rutina programada están en el calendario de Hoy, no acá.
   const history = (profile?.sessions ?? []).filter((x) => !(x.plan_id && x.status === 'planned' && x.date > todayIso()
     && !x.completions.some((c) => c.student_id === profile!.student.id && (c.started_at || c.completed_at || c.checks.length))));
   const titles: Record<Tab, string> = {
-    hoy: summary ? '¿Cómo te fue?' : pending ? 'Tu rutina' : savedToday ? 'Sesión guardada' : profile ? `Hola, ${firstName(profile.student.name)}` : 'Hoy',
+    hoy: summary ? '¿Cómo te fue?' : pending ? 'Tu rutina' : 'Hoy',
     wellness: 'Wellness', progreso: 'Progreso', historial: 'Historial', comunidad: 'Comunidad', perfil: 'Perfil',
   };
   const sub = !profile ? null
@@ -201,7 +200,7 @@ function StudentHome({ onLogout }: { onLogout: () => void }) {
         ? summary ? <span>{routineTitle(pending)}</span>
           : training ? null
           : <><span>Para el <b>{longDate(pending.date)}</b></span>{mine?.completed_at ? (prog && <span><b>{prog.done}</b> de {prog.total}</span>) : <span>Vista previa</span>}</>
-        : <span>{cap(longDate(todayIso()))}{week && !savedToday ? ` · Semana ${week}` : ''}</span>
+        : null
       : tab === 'wellness' ? <span>Hábitos que puedas sostener</span>
       : tab === 'progreso' ? <span>{week ? `Semana ${week} de tu proceso` : 'Tu proceso, paso a paso'}</span>
       : tab === 'historial' ? <span>{history.length} {history.length === 1 ? 'sesión' : 'sesiones'}</span>
@@ -213,13 +212,24 @@ function StudentHome({ onLogout }: { onLogout: () => void }) {
     ? <div className={`pbar${prog.done === prog.total && prog.total ? ' full' : ''}`} role="progressbar" aria-valuemin={0} aria-valuemax={prog.total} aria-valuenow={prog.done} aria-label="Ejercicios hechos"><i style={{ width: `${prog.total ? (prog.done / prog.total) * 100 : 0}%` }} /></div>
     : null;
 
+  // Hoy (sin una rutina abierta) usa todo el ancho; el resto de las pestañas, una columna de lectura.
+  const home = tab === 'hoy' && !pending;
+  const avatar = s && <button className={`avatar${tab === 'perfil' ? ' on' : ''}`} onClick={() => go('perfil')} aria-label="Perfil"><Avatar id={s.id} name={s.name} size={40} single /></button>;
+
   return (
-    <div className="bt">
+    <div className="bt au">
       <div className="bt-page">
-        <div className="wrap">
-          <TopHeader title={titles[tab]} sub={sub} below={below} onBack={pending ? closeRoutine : undefined}
-            right={s && <button className={`avatar${tab === 'perfil' ? ' on' : ''}`} onClick={() => go('perfil')} aria-label="Perfil"><Avatar id={s.id} name={s.name} size={40} /></button>} />
+        <div className={`wrap${home ? ' wide' : ''}`}>
+          {pending
+            ? <TopHeader title={titles[tab]} sub={sub} below={below} onBack={closeRoutine} right={avatar} />
+            : <BrandHeader right={avatar} onHome={tab === 'hoy' ? undefined : () => go('hoy')} />}
           <main aria-live="polite">
+            {!home && !pending && (
+              <header className="au-head">
+                {sub && <p className="au-kicker">{sub}</p>}
+                <h1 className="au-title">{titles[tab]}</h1>
+              </header>
+            )}
             {error ? <p className="empty">No se pudo cargar tu información: {error}</p>
               : !profile ? <Skeleton />
               : (
@@ -234,7 +244,7 @@ function StudentHome({ onLogout }: { onLogout: () => void }) {
                       <TodayHome profile={profile} well={well} onWell={setWell} coachName={coachName} featured={advances?.featured ?? null} evalAdvances={evalAdv}
                         starting={starting} onStart={start} onPreviewPlan={(plan, date) => setPlanView({ plan, date })}
                         onOpenRoutine={(x) => { setRoutineId(x.id); window.scrollTo(0, 0); }} onRecord={setRecording}
-                        onProgress={(sec) => { setSection(sec); go('progreso'); }} onWellness={() => go('wellness')} toast={showToast} />
+                        onProgress={(sec) => { setSection(sec); go('progreso'); }} onWellness={() => go('wellness')} onClass={setClassView} toast={showToast} />
                     ))}
                   {tab === 'wellness' && <WellnessTab state={well} onState={setWell} error={wellError} reload={reloadWell} toast={showToast} />}
                   {tab === 'progreso' && (
@@ -263,6 +273,26 @@ function StudentHome({ onLogout }: { onLogout: () => void }) {
         <Sheet title={planView.plan.title?.trim() || 'Rutina'} onClose={() => setPlanView(null)}>
           <p className="hint" style={{ margin: 0 }}>Programada para el {longDate(planView.date)}{planView.plan.routine.est_min ? ` · ${planView.plan.routine.est_min} min estimados` : ''}. Ese día la vas a poder empezar desde Hoy.</p>
           <RoutineBlocks routine={planView.plan.routine} viewer={firstName(profile.student.name)} defaultOpen={0} />
+        </Sheet>
+      )}
+      {classView && profile && (
+        <Sheet title="Tu clase" onClose={() => setClassView(null)}>
+          <dl className="au-dl">
+            <div><dt>Día</dt><dd>{cap(longDate(classView.date))}</dd></div>
+            {hourLabel(classView.time) && <div><dt>Hora</dt><dd>{hourLabel(classView.time)}</dd></div>}
+            {profile.modality && <div><dt>Modalidad</dt><dd>{{ presencial: 'Presencial', virtual_sinc: 'Virtual, en vivo', virtual_asinc: 'A tu ritmo' }[profile.modality]}</dd></div>}
+            {classView.note && <div><dt>Nota de tu profe</dt><dd>{classView.note}</dd></div>}
+          </dl>
+          {profile.next_sessions.some((o) => o.date > classView.date) && (
+            <>
+              <p className="au-kicker">Las que siguen</p>
+              <dl className="au-dl">
+                {profile.next_sessions.filter((o) => o.date > classView.date).slice(0, 4).map((o) => (
+                  <div key={`${o.date}${o.time ?? ''}`}><dt>{cap(longDate(o.date))}</dt><dd>{hourLabel(o.time) ?? ''}</dd></div>
+                ))}
+              </dl>
+            </>
+          )}
         </Sheet>
       )}
       {method && <MethodSheet onClose={() => setMethod(false)} onCapacity={setCapOpen} />}

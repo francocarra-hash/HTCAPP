@@ -11,7 +11,10 @@ export type Theme = 'light' | 'dark';
 
 const KEY = 'autonom-tema';           // también lo lee el script de index.html, antes del primer pintado
 const EVENT = 'autonom-tema';
-const BG: Record<Theme, string> = { light: '#EDEAE3', dark: '#16181A' };
+const BASE_BG: Record<Theme, string> = { light: '#EDEAE3', dark: '#16181A' };
+/** Fondos de la identidad nueva (panel del alumno); los colores están en identidad.css. */
+const PANEL_BG: Record<Theme, string> = { light: '#F8F6EF', dark: '#101C17' };
+let BG = BASE_BG;
 
 let roleDefault: Theme | null = null;
 let forced: Theme | null = null;
@@ -36,6 +39,17 @@ function apply(): void {
     m.content = BG[explicit ?? own];
   });
   window.dispatchEvent(new Event(EVENT));
+}
+
+/**
+ * Qué identidad visual usa la pantalla: `alumno` aplica la paleta nueva (marfil, verde bosque y
+ * dorado) a toda la página; `null` deja la de siempre. Es un atributo en <html>, como el tema.
+ */
+export function setPanel(panel: 'alumno' | null): void {
+  const root = document.documentElement;
+  if (panel) root.dataset.panel = panel; else delete root.dataset.panel;
+  BG = panel ? PANEL_BG : BASE_BG;
+  apply();
 }
 
 /** Tema de arranque según quién entró, mientras no haya elegido con el botón. */
