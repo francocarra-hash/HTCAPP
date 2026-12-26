@@ -37,3 +37,11 @@ body {
     font-size: 16px !important;
   }
 }
+
+/* Cartel del entorno de pruebas (staging): sólo aparece cuando la app no es la real. */
+.env-badge {
+  position: fixed; top: 0; left: 50%; transform: translateX(-50%); z-index: 1000; pointer-events: none;
+  padding: 0 10px; border-radius: 0 0 8px 8px; white-space: nowrap;
+  font: 700 10px/1.7 system-ui, sans-serif; letter-spacing: .05em; text-transform: uppercase;
+  color: #3a2a00; background: #ffc53d;
+}

@@ -10,6 +10,8 @@
     "build": "tsc -p tsconfig.json",
     "type-check": "tsc -p tsconfig.json --noEmit",
     "test": "jest",
+    "test:integration": "jest -c jest.integration.config.js --runInBand --silent",
+    "staging:reset": "node dist/staging/cli.js",
     "start": "node dist/app.js",
     "dev": "ts-node src/app.ts",
     "migrate": "ts-node src/db/migrate.ts",

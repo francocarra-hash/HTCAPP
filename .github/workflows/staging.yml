@@ -1,0 +1,85 @@
+# Operaciones manuales sobre el entorno de pruebas ya desplegado (staging):
+# reiniciar los datos ficticios y/o correr las pruebas del navegador contra él.
+#
+# Se lanza a mano desde la pestaña Actions. Necesita tres secretos del repositorio
+# (Settings → Secrets and variables → Actions), todos del entorno de PRUEBAS:
+#   STAGING_URL               dirección del staging, por ejemplo https://autonom-staging.onrender.com
+#   STAGING_COACH_PASSWORD    clave del profe de staging (HTC_AUTH_PASSWORD de ese servicio)
+#   STAGING_STUDENT_PASSWORD  clave de los alumnos ficticios de staging
+# Nunca cargar acá datos de producción: el reinicio borra todo lo que haya en ese entorno.
+name: Staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      accion:
+        description: Qué hacer
+        type: choice
+        default: reiniciar-y-probar
+        options:
+          - reiniciar
+          - probar
+          - reiniciar-y-probar
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging
+  cancel-in-progress: false
+
+jobs:
+  staging:
+    name: ${{ inputs.accion }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      STAGING_URL: ${{ secrets.STAGING_URL }}
+      E2E_COACH_PASSWORD: ${{ secrets.STAGING_COACH_PASSWORD }}
+      E2E_STUDENT_PASSWORD: ${{ secrets.STAGING_STUDENT_PASSWORD }}
+    steps:
+      - name: Comprobar que es un entorno de pruebas
+        run: |
+          test -n "$STAGING_URL" || { echo "Falta el secreto STAGING_URL"; exit 1; }
+          # Un servicio gratis de Render puede tardar en despertar: se insiste un rato.
+          for i in $(seq 1 30); do
+            entorno=$(curl -s --max-time 20 "$STAGING_URL/api/entorno" | grep -o '"env":"[a-z]*"' || true)
+            [ -n "$entorno" ] && break
+            sleep 10
+          done
+          echo "Respuesta: ${entorno:-ninguna}"
+          [ "$entorno" = '"env":"staging"' ] || { echo "Ese servidor no se identifica como staging: no se sigue."; exit 1; }
+      - name: Reiniciar los datos ficticios
+        if: inputs.accion != 'probar'
+        run: |
+          token=$(curl -sf -X POST "$STAGING_URL/api/login" -H 'content-type: application/json' \
+            -d "{\"username\":\"profe\",\"password\":\"$E2E_COACH_PASSWORD\"}" | grep -o '"token":"[^"]*"' | cut -d'"' -f4)
+          test -n "$token" || { echo "No se pudo entrar como profe de staging"; exit 1; }
+          echo "::add-mask::$token"
+          curl -sf --max-time 600 -X POST "$STAGING_URL/api/staging/reset" -H "authorization: Bearer $token"
+      - uses: actions/checkout@v4
+        if: inputs.accion != 'reiniciar'
+      - uses: actions/setup-node@v4
+        if: inputs.accion != 'reiniciar'
+        with:
+          node-version: '22.15.0'
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Pruebas en el navegador contra staging
+        if: inputs.accion != 'reiniciar'
+        working-directory: e2e
+        env:
+          E2E_BASE_URL: ${{ secrets.STAGING_URL }}
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test
+      - name: Guardar el informe si algo falló
+        if: failure() && inputs.accion != 'reiniciar'
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-staging
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          retention-days: 7

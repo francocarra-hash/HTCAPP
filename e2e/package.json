@@ -1,0 +1,15 @@
+{
+  "name": "autonom-e2e",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pruebas de Autonom en el navegador (Playwright). Aparte del servidor y de la web: no entra en el build de producción.",
+  "scripts": {
+    "test": "playwright test",
+    "test:ui": "playwright test --ui",
+    "informe": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "^20.14.9"
+  }
+}

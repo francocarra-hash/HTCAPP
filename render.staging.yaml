@@ -1,0 +1,37 @@
+# Autonom — entorno de PRUEBAS (staging). No es producción: ese es render.yaml.
+#
+# Un servicio aparte, con su propia base y sus propias claves. Con APP_ENV=staging la app:
+#   - sólo arranca sobre una base vacía o ya marcada como de pruebas (nunca sobre datos reales),
+#   - carga sola el escenario ficticio la primera vez,
+#   - no manda correos aunque se carguen variables de correo,
+#   - muestra el cartel «Entorno de pruebas» y habilita el reinicio de datos.
+#
+# Cómo usarlo: ver docs/ci-y-staging.md. Si Render no deja elegir este archivo al crear el
+# Blueprint, el servicio se crea a mano con estos mismos valores.
+# La rama se elige al crearlo (no va escrita acá para no dejarla atada a una rama de trabajo).
+
+services:
+  - type: web
+    name: autonom-staging
+    runtime: node
+    plan: free
+    region: oregon
+    buildCommand: npm install --include=dev && npm run build && npm --prefix web install --include=dev && npm --prefix web run build
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "22.15.0"
+      - key: APP_ENV
+        value: staging
+      # Base PROPIA de staging (otro proyecto de Neon). Nunca la de producción ni una rama de ella.
+      - key: DATABASE_URL
+        sync: false
+      # Claves propias de staging: Render las genera al azar, así no pueden coincidir con las de producción.
+      - key: HTC_AUTH_PASSWORD
+        generateValue: true
+      - key: HTC_AUTH_SECRET
+        generateValue: true
+      - key: STAGING_STUDENT_PASSWORD
+        generateValue: true
+      # Sin variables HTC_SMTP_*: staging no manda correo (y si se cargaran, la app las ignora).

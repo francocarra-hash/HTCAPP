@@ -58,6 +58,9 @@ export default function App() {
     window.scrollTo(0, 0);
   };
 
+  // Para las pruebas automáticas: qué pantalla está abierta (login, coach o student), sin depender del diseño.
+  useEffect(() => { document.documentElement.dataset.rol = state.kind; }, [state.kind]);
+
   // Mientras se averigua quién entra: el símbolo, con los puntos latiendo.
   if (state.kind === 'loading') return <div className="bt bt-splash"><BrandSymbol pulse /></div>;
   return (
@@ -68,8 +71,22 @@ export default function App() {
           : <CoachApp onLogout={logout} authEnabled={state.authEnabled} />}
       </Guard>
       <DialogHost />
+      <EnvBadge />
     </>
   );
+}
+
+/** Cartel fijo cuando la app no es la real (staging o pruebas): ahí todos los datos son ficticios. */
+function EnvBadge() {
+  const [env, setEnv] = useState<string | null>(null);
+  useEffect(() => {
+    fetch('/api/entorno')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { env?: string } | null) => { if (j?.env && j.env !== 'production') setEnv(j.env); })
+      .catch(() => undefined);
+  }, []);
+  if (!env) return null;
+  return <div className="env-badge" data-testid="entorno" role="status">Entorno de pruebas · datos ficticios</div>;
 }
 
 /**

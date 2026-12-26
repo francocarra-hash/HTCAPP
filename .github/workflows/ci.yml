@@ -1,0 +1,162 @@
+# Integración continua de Autonom.
+# Corre en cada cambio de cualquier rama y en cada pull request. No despliega nada
+# y no usa secretos: todo se hace con una base PostgreSQL temporal y datos ficticios.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# Un cambio nuevo en la misma rama cancela la corrida anterior.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '22.15.0' # la misma que producción (render.yaml)
+
+jobs:
+  servidor:
+    name: Servidor · tipos, Jest y compilación
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Instalar dependencias (reproducible)
+        run: npm ci
+      - name: Chequeo de TypeScript
+        run: npm run type-check
+      - name: Jest (suite completa)
+        run: npx jest --ci
+      - name: Compilación de producción
+        run: npm run build
+
+  web:
+    name: Web · tipos y compilación
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Instalar dependencias (reproducible)
+        run: npm ci
+        working-directory: web
+      - name: Chequeo de TypeScript y compilación de producción
+        run: npm run build
+        working-directory: web
+
+  integracion:
+    name: Integración · PostgreSQL temporal
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: autonom
+          POSTGRES_PASSWORD: autonom
+          POSTGRES_DB: autonom_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U autonom -d autonom_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      APP_ENV: test
+      DATABASE_URL: postgres://autonom:autonom@localhost:5432/autonom_test
+      PGSSL: disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Instalar dependencias (reproducible)
+        run: npm ci
+      - name: Pruebas de integración (migraciones, datos ficticios, reinicio y API sobre PostgreSQL)
+        run: npm run test:integration
+
+  e2e:
+    name: Navegador · Playwright (pruebas de humo)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: autonom
+          POSTGRES_PASSWORD: autonom
+          POSTGRES_DB: autonom_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U autonom -d autonom_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      APP_ENV: test
+      DATABASE_URL: postgres://autonom:autonom@localhost:5432/autonom_e2e
+      PGSSL: disable
+      PORT: '3100'
+      # Claves de un entorno descartable que vive lo que dura la corrida: no son secretos.
+      HTC_AUTH_PASSWORD: ci-profe-descartable
+      HTC_AUTH_SECRET: ci-secreto-descartable
+      STAGING_STUDENT_PASSWORD: ci-alumno-descartable
+      E2E_BASE_URL: http://127.0.0.1:3100
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+            e2e/package-lock.json
+      - name: Instalar y compilar servidor y web
+        run: |
+          npm ci
+          npm run build
+          npm --prefix web ci
+          npm --prefix web run build
+      - name: Instalar Playwright
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Cargar el escenario ficticio
+        run: npm run staging:reset
+      - name: Levantar la app
+        run: |
+          nohup npm start > app.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf "$E2E_BASE_URL/api/entorno" && break; sleep 1; done
+      - name: Pruebas en el navegador
+        working-directory: e2e
+        run: npx playwright test
+      - name: Guardar el informe si algo falló
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-informe
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+            app.log
+          retention-days: 7
