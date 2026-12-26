@@ -127,7 +127,7 @@ un mail con la copia completa (`autonom-copia-AAAA-MM-DD.json.gz`) y las rutinas
 texto (`autonom-rutinas-AAAA-MM-DD.txt`). Si el viernes no pudo, lo reintenta cada
 media hora hasta el domingo. Manda una sola por semana.
 
-Se activa con variables de entorno en Render (servicio `htc-platform` →
+Se activa con variables de entorno en Render (servicio `AUTONOM` →
 Environment):
 
 | Variable | Qué va |

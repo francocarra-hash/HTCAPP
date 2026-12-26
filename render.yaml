@@ -3,7 +3,7 @@
 # Render lee este archivo y crea el servicio con todo configurado.
 services:
   - type: web
-    name: htc-platform
+    name: AUTONOM
     runtime: node
     plan: starter
     region: oregon
